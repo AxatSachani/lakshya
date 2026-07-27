@@ -728,6 +728,68 @@ app.get('/api/basis/:symbol', async (req, res) => {
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// E5d: live futures tape snapshot (buy/sell qty ratio + 5m delta)
+let _tapeModPromise = null;
+async function _loadTapeMod() {
+  if (!_tapeModPromise) {
+    _tapeModPromise = import(join(PROJECT_ROOT, 'angel-one', 'src', 'tape.js')).catch(() => null);
+  }
+  return _tapeModPromise;
+}
+app.get('/api/tape/:symbol', async (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    const underlying = symbol.split(':')[1];
+    const mod = await _loadTapeMod();
+    if (!mod) return res.status(500).json({ ok: false, error: 'tape module unavailable' });
+    const snap = await mod.scoreTape(underlying);
+    res.json({ ok: true, data: snap });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// E5e: latest OI-flow score for a symbol (pulled from the most recent enriched idea)
+app.get('/api/oi-flow/:symbol', (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    // Look through recent ideas; the OI flow snapshot lives in enrichment_json.oiFlow
+    const rows = db.prepare(
+      `SELECT id, created_at, enrichment_json FROM ideas
+       WHERE symbol = ? AND enrichment_json IS NOT NULL
+       ORDER BY id DESC LIMIT 20`
+    ).all(symbol);
+    for (const r of rows) {
+      try {
+        const e = JSON.parse(r.enrichment_json);
+        if (e?.oiFlow) {
+          return res.json({ ok: true, data: { ...e.oiFlow, sampled_at: r.created_at, idea_id: r.id } });
+        }
+      } catch {}
+    }
+    res.json({ ok: true, data: null });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// E5f: compact "V2 signals summary" — everything the dashboard strip needs in one call.
+// Returns aggregated FVG/OB counts by tf so the widget only needs one poll per index.
+app.get('/api/v2-signals/:symbol', (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    const tfs = ['5m', '15m', '1H'];
+    const fvgCounts = {}, obCounts = {};
+    for (const tf of tfs) {
+      const fvgRows = listFvgZones(symbol, { timeframe: tf, status: ['formed', 'partial'] });
+      const obRows = listOrderBlocks(symbol, { timeframe: tf, status: 'active' });
+      const fvgBull = fvgRows.filter((z) => z.direction === 'bullish').length;
+      const fvgBear = fvgRows.filter((z) => z.direction === 'bearish').length;
+      const obBull = obRows.filter((z) => z.direction === 'bullish').length;
+      const obBear = obRows.filter((z) => z.direction === 'bearish').length;
+      fvgCounts[tf] = { bull: fvgBull, bear: fvgBear, total: fvgRows.length };
+      obCounts[tf] = { bull: obBull, bear: obBear, total: obRows.length };
+    }
+    res.json({ ok: true, data: { symbol, fvg: fvgCounts, ob: obCounts } });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 // E5b: breadth series (bonus — F6 widget will consume)
 app.get('/api/breadth-history/:symbol', (req, res) => {
   try {

@@ -40,6 +40,12 @@ export const market = {
     api.get<{ ok: boolean; data: MaxPainPoint[] }>(`/api/max-pain/${encodeURIComponent(u)}?sinceHours=${sinceHours}`),
   basis: (u: string) =>
     api.get<{ ok: boolean; data: BasisSnapshot | null }>(`/api/basis/${encodeURIComponent(u)}`),
+  tape: (u: string) =>
+    api.get<{ ok: boolean; data: TapeSnapshot | null }>(`/api/tape/${encodeURIComponent(u)}`),
+  oiFlow: (u: string) =>
+    api.get<{ ok: boolean; data: OiFlowSnapshot | null }>(`/api/oi-flow/${encodeURIComponent(u)}`),
+  v2Signals: (u: string) =>
+    api.get<{ ok: boolean; data: V2SignalsSummary }>(`/api/v2-signals/${encodeURIComponent(u)}`),
 };
 
 // ── Anticipation-engine response types ─────────────────
@@ -72,4 +78,25 @@ export interface BasisSnapshot {
   state: 'flat' | 'widening' | 'compressing' | 'inverted';
   direction: 'flat' | 'bullish' | 'bearish';
   samples: number;
+}
+export interface TapeSnapshot {
+  underlying: string; fut_symbol: string;
+  ratio: number;
+  direction: 'flat' | 'bullish' | 'bearish';
+  delta_5m: number | null;
+  buy: number; sell: number; ltp: number | null;
+  samples: number;
+}
+export interface OiFlowSnapshot {
+  score: number;
+  direction: 'flat' | 'bullish' | 'bearish' | 'neutral';
+  factors: { bull: number; bear: number; net: number; considered_strikes: number };
+  reasons: string[];
+  atm: number; spot: number;
+  sampled_at: string; idea_id: number;
+}
+export interface V2SignalsSummary {
+  symbol: string;
+  fvg: Record<string, { bull: number; bear: number; total: number }>;
+  ob: Record<string, { bull: number; bear: number; total: number }>;
 }

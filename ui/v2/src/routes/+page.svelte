@@ -12,6 +12,7 @@
   import SyncBar from '$lib/components/SyncBar.svelte';
   import MaxPainDrift from '$lib/components/MaxPainDrift.svelte';
   import LevelsBasisWidget from '$lib/components/LevelsBasisWidget.svelte';
+  import V2SignalsStrip from '$lib/components/V2SignalsStrip.svelte';
   import { marketStatus } from '$lib/stores/marketHours';
   import { indexCardsVisible } from '$lib/stores/scrollState';
 
@@ -160,11 +161,14 @@
     <IdeasSummary />
   </div>
 
-  <!-- V2 anticipation-engine strip: per-index Max Pain drift + prior-day
-       levels + futures basis. Small panels — dense, non-blocking. -->
+  <!-- V2 anticipation-engine strip: per-index leading-signal + structural
+       context panels. Three widgets per index, stacked in each column:
+       V2SignalsStrip (tape / OI-flow / FVG / OB), LevelsBasisWidget
+       (PDH/PDL/POC + basis), MaxPainDrift (MP vs spot). -->
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
     {#each indices as u}
       <div class="flex flex-col gap-3">
+        <V2SignalsStrip underlying={u} />
         <LevelsBasisWidget underlying={u} />
         <MaxPainDrift underlying={u} />
       </div>
