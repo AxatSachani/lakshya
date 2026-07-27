@@ -159,7 +159,42 @@ export async function enrichIdea(idea) {
       // of already having the chain built — cache it so the scanner observer
       // doesn't need to redo the work.
       oiFlow: scoreOiFlow(chain),
+      // V2: IV micro — ATM PE vs CE IV skew + total ATM straddle premium as
+      // % of spot. Bearish skew (PE richer than CE) precedes downside; a
+      // straddle premium > 0.7% of spot marks the market pricing a big move.
+      ivMicro: computeIvMicro(chain),
     },
+  };
+}
+
+// ── V2 IV skew / straddle premium ─────────────────────────────────
+// Skew = (ATM_PE_IV − ATM_CE_IV). Positive = downside fear building.
+// Straddle premium as % of spot = crude expected-move gauge for the day.
+function computeIvMicro(chain) {
+  if (!chain?.rows?.length || !chain.atm || !chain.spot) return null;
+  const atmRow = chain.rows.find((r) => r.strike === chain.atm);
+  if (!atmRow) return null;
+  const ceIv = atmRow.CE?.iv ?? null;
+  const peIv = atmRow.PE?.iv ?? null;
+  const cePrem = atmRow.CE?.ltp ?? null;
+  const pePrem = atmRow.PE?.ltp ?? null;
+  const skew = ceIv != null && peIv != null ? +(peIv - ceIv).toFixed(2) : null;
+  const straddlePrem = cePrem != null && pePrem != null ? +(cePrem + pePrem).toFixed(2) : null;
+  const straddlePctSpot = straddlePrem != null ? +((straddlePrem / chain.spot) * 100).toFixed(2) : null;
+  let direction = 'flat';
+  if (skew != null) {
+    if (skew >= 1.5) direction = 'bearish';        // PE richer → downside fear
+    else if (skew <= -1.5) direction = 'bullish';  // CE richer → upside chase
+  }
+  return {
+    ce_iv: ceIv,
+    pe_iv: peIv,
+    skew,
+    ce_premium: cePrem,
+    pe_premium: pePrem,
+    straddle_premium: straddlePrem,
+    straddle_pct_spot: straddlePctSpot,
+    direction,
   };
 }
 

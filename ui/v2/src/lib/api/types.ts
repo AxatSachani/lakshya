@@ -128,6 +128,19 @@ export interface Idea {
   // V2: watcher notification stamps
   timestop_notified_at?: string | null;
   trail_notified_at?: string | null;
+  // V4 anticipation engine
+  engine_version?: 'v1' | 'v2' | null;
+  watchlist_signal_id?: number | null;
+  entry_context?: {
+    trigger_type?: string;
+    trigger_detail?: string;
+    anchor_price?: number;
+    fvg_id?: number | null;
+    ob_id?: number | null;
+    watchlist_signal_id?: number | null;
+    watchlist_score?: number;
+    watchlist_factors?: Record<string, unknown>;
+  } | null;
 }
 
 export interface OptionLeg {

@@ -32,11 +32,14 @@ try {
   process.stderr.write(`[db] persistence disabled (${e.message.split('\n')[0]})\n`);
 }
 
-// ── V2 anticipation-engine observer modules (Phase 1) ──
-// These run alongside V1 emit and populate the new tables so we build up
-// signal history for backtesting + the Phase 2 watchlist scorer. They do
-// NOT gate V1 emit decisions in Phase 1.
-let scoreOiFlow, recordMpDrift, scoreTape, scoreBasis, scanFvg, scanOrderBlocks;
+// ── V2 anticipation-engine modules ──
+// Phase 1 observers (populate tables): oiFlow / maxPainDrift / tape / basis /
+// FVG / OB. Phase 2 adds: breadth, watchlist scorer, trigger engine, and
+// the buildIdeaV2 pullback-entry builder.
+let scoreOiFlow, recordMpDrift, scoreTape, scoreBasis, scanFvg, scanOrderBlocks,
+    computeBreadth, scoreWatchlist, evaluateTriggers, buildIdeaV2,
+    saveWatchlistSignal, markWatchlistConsumed, expireStaleWatchlist,
+    saveBreadthSnap;
 try {
   ({ scoreOiFlow } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'oiFlow.js')));
   ({ recordAndClassify: recordMpDrift } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'maxPainDrift.js')));
@@ -44,8 +47,14 @@ try {
   ({ scoreBasis } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'basis.js')));
   ({ scanFvg } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'fvg.js')));
   ({ scanOrderBlocks } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'orderBlocks.js')));
+  ({ computeBreadth } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'breadth.js')));
+  ({ scoreWatchlist } = await import(join(__dirname, 'watchlist.js')));
+  ({ evaluateTriggers } = await import(join(__dirname, 'triggers.js')));
+  ({ buildIdeaV2 } = await import(join(__dirname, 'buildIdeaV2.js')));
+  ({ saveWatchlistSignal, markWatchlistConsumed, expireStaleWatchlist, saveBreadthSnap }
+    = await import(join(PROJECT_ROOT, 'ui', 'src', 'db.js')));
 } catch (e) {
-  process.stderr.write(`[v2] observer modules failed to load (${e.message.split('\n')[0]}) — anticipation-engine data will not populate\n`);
+  process.stderr.write(`[v2] modules failed to load (${e.message.split('\n')[0]}) — anticipation-engine data will not populate\n`);
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => process.stderr.write(a.join(' ') + '\n');
@@ -171,7 +180,17 @@ function adx(bars, period = 14) {
 }
 
 // Opening range = high/low of 5m bars within first N minutes after 09:15 IST.
-// Returns { high, low, formed } where formed=true once we're past the window.
+// V2 additions: track break + retest lifecycle. Retest breakouts (price
+// breaks OR, pulls back to it, then re-extends) have ~2× the follow-through
+// of first-touch breakouts, so the trigger engine grades them accordingly.
+//
+// Returns:
+//   {
+//     high, low, formed,
+//     state: 'building' | 'formed' | 'broken_up' | 'broken_down' |
+//            'retested_up' | 'retested_down',
+//     brokenAt, retestedAt,
+//   }
 function openingRange(bars5m, windowMinutes = 30) {
   if (!bars5m?.length) return null;
   const istToday = nowIST().toISOString().slice(0, 10);
@@ -179,31 +198,94 @@ function openingRange(bars5m, windowMinutes = 30) {
   const sessionOpenSec = Math.floor(sessionOpenIST.getTime() / 1000);
   const windowEndSec = sessionOpenSec + windowMinutes * 60;
   const inWindow = bars5m.filter((b) => {
-    // bar.time is open-time UTC seconds; align by checking IST date matches today
     const istDate = new Date(b.time * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     return istDate === istToday && b.time >= sessionOpenSec && b.time < windowEndSec;
   });
   if (!inWindow.length) return null;
   const formed = nowIST().getTime() / 1000 >= windowEndSec;
+  const high = Math.max(...inWindow.map((b) => b.high));
+  const low = Math.min(...inWindow.map((b) => b.low));
+
+  // Only classify state once the range is formed
+  let state = formed ? 'formed' : 'building';
+  let brokenAt = null, retestedAt = null;
+  if (formed) {
+    // Walk bars AFTER the OR window in chronological order
+    const postWindow = bars5m.filter((b) => {
+      const istDate = new Date(b.time * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      return istDate === istToday && b.time >= windowEndSec;
+    });
+    let breakDir = null;
+    for (const b of postWindow) {
+      if (!breakDir) {
+        if (b.close > high) { breakDir = 'up'; brokenAt = b.time; state = 'broken_up'; }
+        else if (b.close < low) { breakDir = 'down'; brokenAt = b.time; state = 'broken_down'; }
+        continue;
+      }
+      // After the break, watch for a retest (touch back into the range)
+      // followed by re-extension in the break direction.
+      if (breakDir === 'up' && b.low <= high) {
+        // Retest tag; wait for confirmation next bar
+        if (!retestedAt && b.close > low && b.high >= high) {
+          retestedAt = b.time; state = 'retested_up';
+        }
+      }
+      if (breakDir === 'down' && b.high >= low) {
+        if (!retestedAt && b.close < high && b.low <= low) {
+          retestedAt = b.time; state = 'retested_down';
+        }
+      }
+    }
+  }
+
   return {
-    high: Math.max(...inWindow.map((b) => b.high)),
-    low: Math.min(...inWindow.map((b) => b.low)),
-    formed,
+    high, low, formed,
+    state,
+    brokenAt, retestedAt,
     barCount: inWindow.length,
   };
 }
 
 // Pull INDIA VIX last close via Angel candles (re-uses fetchBars).
-// Returns { last, prev1h, deltaPct1h } or null on failure.
+// Returns { last, deltaPct5m, deltaPct30m, deltaPct1h, regime } or null.
+// V2 additions: 5m + 30m deltas and a regime flag consumed by the watchlist
+// scorer. A sudden VIX spike is a leader for spot direction (fear pulse).
 async function vixSnapshot() {
   try {
     const bars = await fetchBars('INDIAVIX', '5m');
     if (!bars.length) return null;
     const last = bars.at(-1).close;
-    // 1H window = 12 × 5m bars back
-    const oneHrAgo = bars.length >= 13 ? bars[bars.length - 13].close : null;
-    const deltaPct1h = oneHrAgo ? ((last - oneHrAgo) / oneHrAgo) * 100 : null;
-    return { last: +last.toFixed(2), prev1h: oneHrAgo, deltaPct1h: deltaPct1h != null ? +deltaPct1h.toFixed(2) : null };
+    const at = (barsBack) => (bars.length > barsBack ? bars[bars.length - 1 - barsBack].close : null);
+    const px5m = at(1);       // 1 × 5m bar ago
+    const px30m = at(6);      // 6 × 5m bars ago
+    const px1h = at(12);      // 12 × 5m bars ago
+    const pct = (from) => (from != null && from > 0 ? +(((last - from) / from) * 100).toFixed(2) : null);
+    const deltaPct5m = pct(px5m);
+    const deltaPct30m = pct(px30m);
+    const deltaPct1h = pct(px1h);
+
+    // Regime classification (drives factor score in watchlist)
+    //   spiking  — sharp rise in last 5m OR 30m
+    //   rising   — sustained rise over the hour (fear building)
+    //   falling  — sustained decline (fear draining)
+    //   calm     — flat / low VIX absolute
+    const V2 = rules.engineV2?.vixMicro || {};
+    const spike5 = V2.spikePct5m ?? 3.0;
+    const spike30 = V2.spikePct30m ?? 5.0;
+    let regime = 'calm';
+    if ((deltaPct5m != null && deltaPct5m >= spike5) || (deltaPct30m != null && deltaPct30m >= spike30)) regime = 'spiking';
+    else if (deltaPct1h != null && deltaPct1h >= 1.0) regime = 'rising';
+    else if (deltaPct1h != null && deltaPct1h <= -1.0) regime = 'falling';
+
+    return {
+      last: +last.toFixed(2),
+      deltaPct5m,
+      deltaPct30m,
+      deltaPct1h,
+      regime,
+      // Legacy alias so existing filter code (vixFilter) keeps working
+      prev1h: px1h,
+    };
   } catch (e) {
     log(`[vix] fetch failed: ${e.message}`);
     return null;
@@ -743,34 +825,51 @@ async function main() {
     }
   }
 
-  // ── V2 Phase 1: chain-independent observers per symbol ──
-  // These are cheap (single-quote or bar-cache reads) so we run them for every
-  // watchlist symbol regardless of whether an idea emerged. Result: continuous
-  // tape / basis / FVG / OB history for backtest + Phase 2.
+  // ── V2 Phase 2: chain-independent observers + watchlist/trigger engine ──
+  // Runs per symbol: tape/basis/breadth (leading signals) → FVG/OB detection
+  // → watchlist scorer → structural trigger → V2 idea emit (if aligned).
+  // V1 emit above still runs; both engines' ideas are tagged with
+  // engine_version so downstream can compare.
+  const engineV2 = rules.engineV2 || {};
+  const wlThreshold = engineV2.watchlist?.scoreThreshold ?? 0.35;
+  const wlTtl = engineV2.watchlist?.ttlMinutes ?? 30;
+  const wlWeights = engineV2.watchlist?.factorWeights || null;
+  const trigTypes = engineV2.trigger?.types || {};
+  const riskCfg = engineV2.entry?.risk || {};
+
+  // Expire any stale watchlist signals up front
+  if (expireStaleWatchlist) try { expireStaleWatchlist('ttl'); } catch {}
+
   for (const symbol of rules.watchlist) {
     const underlying = symbol.replace(/^(NSE|BSE):/, '');
     session.v2 = session.v2 || {};
     session.v2[symbol] = session.v2[symbol] || {};
 
+    // Leading signals
     if (scoreTape) {
       try {
         const t = await scoreTape(underlying);
-        if (t) {
-          session.v2[symbol].tape = t;
-          log(`[v2] ${symbol} tape ratio=${t.ratio} ${t.direction}`);
-        }
+        if (t) { session.v2[symbol].tape = t; log(`[v2] ${symbol} tape ratio=${t.ratio} ${t.direction}`); }
       } catch (e) { log(`[v2] tape ${symbol} failed: ${e.message}`); }
     }
     if (scoreBasis) {
       try {
         const b = await scoreBasis(underlying);
-        if (b) {
-          session.v2[symbol].basis = b;
-          log(`[v2] ${symbol} basis=${b.basis_pts} state=${b.state}`);
-        }
+        if (b) { session.v2[symbol].basis = b; log(`[v2] ${symbol} basis=${b.basis_pts} state=${b.state}`); }
       } catch (e) { log(`[v2] basis ${symbol} failed: ${e.message}`); }
     }
-    // FVG + OB per timeframe using cached bars
+    if (computeBreadth) {
+      try {
+        const br = await computeBreadth(underlying);
+        if (br) {
+          session.v2[symbol].breadth = br;
+          log(`[v2] ${symbol} breadth A/D=${br.advance}/${br.decline} hw=${br.heavyweight_score}/${br.heavyweight_max}`);
+          if (saveBreadthSnap) saveBreadthSnap({ symbol, ts: session.istTime, ...br });
+        }
+      } catch (e) { log(`[v2] breadth ${symbol} failed: ${e.message}`); }
+    }
+
+    // Structural detectors (populate FVG/OB tables)
     if (scanFvg || scanOrderBlocks) {
       const fvgSummary = {}, obSummary = {};
       for (const tf of ['5m', '15m', '1H']) {
@@ -793,7 +892,70 @@ async function main() {
       const obTotal = Object.values(obSummary).reduce((s, v) => s + (v?.created || 0), 0);
       if (fvgTotal || obTotal) log(`[v2] ${symbol} FVG new=${fvgTotal} OB new=${obTotal}`);
     }
-    await sleep(200); // gentle pacing
+
+    // ── Watchlist scorer (stage 1) ──
+    if (scoreWatchlist && engineV2.mode !== 'off') {
+      const ctx = {
+        ...(session.v2[symbol]),
+        vix,
+      };
+      let wl = null;
+      try { wl = scoreWatchlist(ctx, wlWeights); }
+      catch (e) { log(`[v2] watchlist ${symbol} scoring failed: ${e.message}`); }
+      if (wl) {
+        session.v2[symbol].watchlist = wl;
+        const abs = Math.abs(wl.score);
+        log(`[v2] ${symbol} watchlist ${wl.direction} score=${wl.score} (thr ${wlThreshold})`);
+        if (abs >= wlThreshold && saveWatchlistSignal) {
+          try {
+            const bars5 = barsCache.get(`${symbol}:5m`);
+            const spot = bars5?.at(-1)?.close ?? null;
+            const sigId = saveWatchlistSignal({
+              symbol, direction: wl.direction, score: wl.score,
+              factors: wl.factors, spot_at_emit: spot, ttl_min: wlTtl,
+            });
+            session.v2[symbol].watchlist.signal_id = sigId;
+            log(`[v2] ${symbol} watchlist SAVED id=${sigId}`);
+
+            // ── Structural trigger (stage 2) ──
+            if (evaluateTriggers && buildIdeaV2 && bars5) {
+              const trig = evaluateTriggers({
+                symbol, direction: wl.direction, bars5m: bars5, spot,
+                enabled: Object.fromEntries(Object.entries(trigTypes).map(([k, v]) => [k, v.enabled !== false])),
+              });
+              if (trig) {
+                log(`[v2] ${symbol} trigger MATCH ${trig.type} @ ${trig.anchor_price}`);
+                let v2Idea = buildIdeaV2({
+                  symbol, direction: wl.direction, spot,
+                  watchlistSignal: { id: sigId, ...wl },
+                  trigger: trig, bars5m: bars5, riskCfg,
+                });
+                if (v2Idea && enrichIdea) {
+                  try {
+                    const enriched = await enrichIdea(v2Idea);
+                    // Preserve V2 metadata that enrichIdea's spread might not carry
+                    enriched.engine_version = 'v2';
+                    enriched.entry_context = v2Idea.entry_context;
+                    enriched.watchlist_signal_id = sigId;
+                    if (saveIdea) {
+                      try {
+                        const ideaId = saveIdea(enriched, session.istTime);
+                        if (markWatchlistConsumed) markWatchlistConsumed(sigId, ideaId);
+                        session.v2Ideas = session.v2Ideas || [];
+                        session.v2Ideas.push(enriched);
+                        log(`[v2] EMITTED ${symbol} ${enriched.trade_type} via ${trig.type} (idea=${ideaId})`);
+                      } catch (e) { log(`[v2] save failed: ${e.message}`); }
+                    }
+                  } catch (e) { log(`[v2] enrich failed: ${e.message}`); }
+                }
+              }
+            }
+          } catch (e) { log(`[v2] watchlist persist ${symbol} failed: ${e.message}`); }
+        }
+      }
+    }
+
+    await sleep(200); // gentle pacing between symbols
   }
 
   session.finishedAt = new Date().toISOString();

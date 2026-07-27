@@ -10,6 +10,11 @@ const DB_PATH = join(__dirname, '..', '..', 'data', 'trading-flow.db');
 mkdirSync(dirname(DB_PATH), { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
+// Enable WAL + a busy timeout so the scanner and UI can hold the DB open
+// without seeing "database is locked" during concurrent writes.
+try {
+  db.exec(`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;`);
+} catch { /* older sqlite may not support these — non-fatal */ }
 db.exec(`
   CREATE TABLE IF NOT EXISTS ideas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -399,7 +404,7 @@ const insertScan = db.prepare(`INSERT INTO scans (started_at, finished_at, idea_
 export function saveIdea(idea, istTime) {
   const e = idea.enrichment || {};
   const leg = e.leg || {};
-  insertIdea.run(
+  const info = insertIdea.run(
     new Date().toISOString(),
     istTime || new Date().toISOString(),
     idea.symbol,
@@ -428,6 +433,20 @@ export function saveIdea(idea, istTime) {
     JSON.stringify(idea.warnings || []),
     idea.invalidation ?? null
   );
+  // V4: patch in V2 anticipation-engine metadata as a separate UPDATE so we
+  // don't churn the wide insertIdea prepared statement's positional list.
+  const id = Number(info.lastInsertRowid);
+  if (id && (idea.engine_version || idea.entry_context || idea.watchlist_signal_id != null)) {
+    db.prepare(
+      `UPDATE ideas SET engine_version = ?, watchlist_signal_id = ?, entry_context_json = ? WHERE id = ?`
+    ).run(
+      idea.engine_version || 'v1',
+      idea.watchlist_signal_id ?? idea.entry_context?.watchlist_signal_id ?? null,
+      idea.entry_context ? JSON.stringify(idea.entry_context) : null,
+      id
+    );
+  }
+  return id;
 }
 
 export function saveScan({ startedAt, finishedAt, ideaCount, errorCount, sessionPath }) {
@@ -652,6 +671,7 @@ function decode(r) {
     warnings: safeJSON(r.warnings_json) || [],
     enrichment: safeJSON(r.enrichment_json) || {},
     auto_label_trace: safeJSON(r.auto_label_trace_json),
+    entry_context: safeJSON(r.entry_context_json),
   };
 }
 function safeJSON(s) { try { return JSON.parse(s); } catch { return null; } }

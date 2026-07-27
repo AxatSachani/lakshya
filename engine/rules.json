@@ -175,6 +175,83 @@
       "mode": "noConflict"
     }
   },
+  "engineV2": {
+    "_doc": "Phase 2 two-stage anticipation engine. Watchlist scorer builds a directional pressure score from leading microstructure; a structural trigger (pullback/level reclaim/FVG entry/OB reclaim) then confirms entry. Ideas emit only when both align within triggerWindowMinutes. Runs in parallel with V1 while mode=parallel; flip to primary once telemetry validates.",
+    "mode": "parallel",
+    "watchlist": {
+      "scoreThreshold": 0.35,
+      "ttlMinutes": 30,
+      "factorWeights": {
+        "oiFlow": 1,
+        "tape": 1,
+        "basis": 0.7,
+        "breadth": 0.8,
+        "vix": 0.5,
+        "maxPainDrift": 0.7,
+        "ivSkew": 0.5
+      }
+    },
+    "trigger": {
+      "windowMinutes": 15,
+      "types": {
+        "pullback_ema20": {
+          "enabled": true,
+          "priority": 1
+        },
+        "anchored_vwap_reclaim": {
+          "enabled": true,
+          "priority": 2
+        },
+        "key_level_reclaim": {
+          "enabled": true,
+          "priority": 2
+        },
+        "fvg_entry": {
+          "enabled": true,
+          "priority": 3
+        },
+        "ob_reclaim": {
+          "enabled": true,
+          "priority": 3
+        },
+        "higher_low_with_volume": {
+          "enabled": true,
+          "priority": 4
+        }
+      },
+      "keyLevels": [
+        "pdh",
+        "pdl",
+        "poc",
+        "vah",
+        "val"
+      ]
+    },
+    "entry": {
+      "mode": "pullback",
+      "pullbackLookbackBars": 6,
+      "risk": {
+        "stopBufferAtrMult": 0.2,
+        "targetR1": 1,
+        "targetR2": 2
+      }
+    },
+    "vixMicro": {
+      "spikePct5m": 3,
+      "spikePct30m": 5
+    },
+    "ivSkew": {
+      "significantSkewPct": 1.5
+    },
+    "breadth": {
+      "constituents": {
+        "NIFTY": 50,
+        "BANKNIFTY": 12,
+        "SENSEX": 30
+      },
+      "heavyweightTopN": 5
+    }
+  },
   "limitations": [
     "MCP cannot read live NSE Option Chain — OI/PCR/Max Pain checks must be done manually or via a separate fetcher (planned)",
     "MCP cannot read Greeks (Delta/Theta/Vega) — strike selection guidance is heuristic",

@@ -13,6 +13,7 @@
   import MaxPainDrift from '$lib/components/MaxPainDrift.svelte';
   import LevelsBasisWidget from '$lib/components/LevelsBasisWidget.svelte';
   import V2SignalsStrip from '$lib/components/V2SignalsStrip.svelte';
+  import WatchlistPanel from '$lib/components/WatchlistPanel.svelte';
   import { marketStatus } from '$lib/stores/marketHours';
   import { indexCardsVisible } from '$lib/stores/scrollState';
 
@@ -160,6 +161,10 @@
     </div>
     <IdeasSummary />
   </div>
+
+  <!-- V2 anticipation-engine top strip: watchlist (Phase 2 pressure signals
+       awaiting structural trigger). Full width above the per-index columns. -->
+  <WatchlistPanel />
 
   <!-- V2 anticipation-engine strip: per-index leading-signal + structural
        context panels. Three widgets per index, stacked in each column:

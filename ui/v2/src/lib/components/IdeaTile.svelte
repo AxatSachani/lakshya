@@ -77,6 +77,12 @@
       {isCe ? '↗ CE' : '↘ PE'} {idea.strike ?? ''}
     </span>
     <span class="text-[9px] uppercase font-medium {confBadge.cls}">{confBadge.txt}</span>
+    {#if idea.engine_version}
+      <span class="text-[9px] uppercase font-mono px-1 rounded {idea.engine_version === 'v2' ? 'bg-accent-info/20 text-accent-info' : 'bg-ink-dim/15 text-ink-muted'}"
+            title={idea.engine_version === 'v2' ? 'V2 anticipation engine (two-stage: pressure + trigger)' : 'V1 momentum-confirmation engine'}>
+        {idea.engine_version}
+      </span>
+    {/if}
     <span class="text-[10px] text-ink-dim">{fmtIST(idea.created_at)}</span>
     <span class="text-[9px] uppercase px-1.5 py-0.5 rounded ml-auto {statusMeta.cls}">{statusMeta.txt}</span>
   </div>
