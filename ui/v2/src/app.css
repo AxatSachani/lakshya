@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body { font-family: theme('fontFamily.sans'); }
+  ::selection { background: theme('colors.accent.info'); color: theme('colors.bg.900'); }
+  /* numeric stat displays */
+  .num { font-family: theme('fontFamily.mono'); font-variant-numeric: tabular-nums; }
+}
+
+@layer components {
+  .card {
+    @apply bg-bg-800 border border-line rounded-xl shadow-card;
+  }
+  .card-pad { @apply p-4; }
+  .pill {
+    @apply inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-medium px-2 py-0.5 rounded-md;
+  }
+  .pill-bull { @apply bg-accent-bull/15 text-accent-bull; }
+  .pill-bear { @apply bg-accent-bear/15 text-accent-bear; }
+  .pill-neutral { @apply bg-accent-neutral/15 text-accent-neutral; }
+  .pill-warn { @apply bg-accent-warn/15 text-accent-warn; }
+  .pill-info { @apply bg-accent-info/15 text-accent-info; }
+  .divider { @apply h-px bg-line; }
+  .btn {
+    @apply inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm bg-bg-700 border border-line text-ink hover:bg-bg-600 transition-colors;
+  }
+  .btn-primary { @apply bg-accent-info/15 border-accent-info/30 text-accent-info hover:bg-accent-info/25; }
+}
+
+/* Directional tick wash — covers the top half of the card with a soft tinted
+   gradient that fades out smoothly. Uses CSS @keyframes (fade-out only) for
+   maximum smoothness. The animation restarts on each tick because the JS
+   toggles the class off → rAF → on, which re-mounts the animation. */
+.tick-wash {
+  position: absolute;
+  inset: 0 0 50% 0;            /* covers TOP half of the card */
+  border-radius: 12px 12px 0 0;
+  opacity: 0;
+  background: transparent;
+  pointer-events: none;
+  z-index: 0;
+}
+.tick-wash.flash-up,
+.tick-wash.flash-down {
+  animation: tickwash 800ms ease-out forwards;
+}
+.tick-wash.flash-up   { background: linear-gradient(to bottom, rgba(38,215,130,0.40), rgba(38,215,130,0) 90%); }
+.tick-wash.flash-down { background: linear-gradient(to bottom, rgba(255,85,119,0.40), rgba(255,85,119,0) 90%); }
+@keyframes tickwash {
+  0%   { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* Card content sits above the wash — but the wash itself must keep its absolute
+   positioning, so explicitly exclude it from the relative-position override. */
+.card-stack > :not(.tick-wash) { position: relative; z-index: 1; }

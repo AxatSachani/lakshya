@@ -1,0 +1,118 @@
+{
+  "_doc": "Indian index options (NIFTY/BANKNIFTY/SENSEX) intraday CE/PE buying. Rules tuned for 5m/15m/1H multi-timeframe directional setups. Position sizing and execution are user's responsibility.",
+  "market": "INDIA",
+  "timezone": "Asia/Kolkata",
+  "marketHours": { "open": "09:15", "close": "15:30", "days": [1, 2, 3, 4, 5] },
+  "watchlist": ["NSE:NIFTY", "NSE:BANKNIFTY", "BSE:SENSEX"],
+  "expiryDay": { "NSE:NIFTY": "Thursday", "NSE:BANKNIFTY": "Wednesday", "BSE:SENSEX": "Friday" },
+  "timeframes": ["5m", "15m", "1H"],
+  "contextTimeframe": "1D",
+  "requiredIndicators": [
+    { "key": "ema20", "name": "Moving Average Exponential", "inputs": { "in_0": 20 } },
+    { "key": "ema50", "name": "Moving Average Exponential", "inputs": { "in_0": 50 } },
+    { "key": "rsi",   "name": "Relative Strength Index",    "inputs": { "in_0": 14 } },
+    { "key": "macd",  "name": "MACD",                        "inputs": {} },
+    { "key": "vwap",  "name": "Volume Weighted Average Price", "inputs": {} }
+  ],
+  "biasCriteria": {
+    "bullish": [
+      "Price > EMA20 AND EMA20 > EMA50 on 1H (trend)",
+      "RSI(14) > 50 on 15m and rising on 5m",
+      "MACD histogram positive on 5m",
+      "Price > VWAP intraday (institutional bias up)"
+    ],
+    "bearish": [
+      "Price < EMA20 AND EMA20 < EMA50 on 1H (trend)",
+      "RSI(14) < 50 on 15m and falling on 5m",
+      "MACD histogram negative on 5m",
+      "Price < VWAP intraday (institutional bias down)"
+    ],
+    "neutral": [
+      "Conflicting bias across 1H/15m/5m",
+      "Price oscillating around VWAP",
+      "RSI between 45-55 with no momentum"
+    ]
+  },
+  "tradeIdeaRules": {
+    "CE_buy": {
+      "description": "Buy Call (CE) — bullish directional intraday",
+      "must_have": [
+        "1H bias = Bullish",
+        "15m bias = Bullish",
+        "5m RSI crossed above 50 in last 3 bars OR pullback to EMA21/VWAP complete with reclaim",
+        "5m MACD histogram > 0 OR turning positive"
+      ],
+      "avoid_if": [
+        "Within 30 min of major news / RBI / Fed",
+        "VIX (INDIAVIX) spiking > 5% in last 1H — IV expansion will hurt theta-positive plays",
+        "Index within 0.2% of strong 1D resistance (heavy CE OI)",
+        "Last 30 min of expiry day for the index — theta cliff"
+      ],
+      "strike_preference": "ATM if confidence High; one OTM if confidence Medium",
+      "stop_basis": "Last 5m swing low OR EMA21 on 5m, whichever closer",
+      "target_basis": "1:2 RR minimum; trail with EMA21 on 5m after 1:1"
+    },
+    "PE_buy": {
+      "description": "Buy Put (PE) — bearish directional intraday",
+      "must_have": [
+        "1H bias = Bearish",
+        "15m bias = Bearish",
+        "5m RSI crossed below 50 in last 3 bars OR pullback to EMA21/VWAP complete with rejection",
+        "5m MACD histogram < 0 OR turning negative"
+      ],
+      "avoid_if": [
+        "Within 30 min of major news / RBI / Fed",
+        "VIX spiking unusually — IV expansion mixed for PE buys, prefer spreads",
+        "Index within 0.2% of strong 1D support (heavy PE OI)",
+        "Last 30 min of expiry day"
+      ],
+      "strike_preference": "ATM if confidence High; one OTM if confidence Medium",
+      "stop_basis": "Last 5m swing high OR EMA21 on 5m",
+      "target_basis": "1:2 RR minimum; trail with EMA21 on 5m after 1:1"
+    }
+  },
+  "riskRules": {
+    "maxPositionSize": "2% of portfolio per trade (premium paid, not notional)",
+    "maxConcurrentTrades": 2,
+    "stopLossRequired": true,
+    "riskRewardMinimum": 2.0,
+    "preSessionChecklist": [
+      "Check INDIAVIX level (>18 = high IV, prefer spreads over naked CE/PE)",
+      "Check SGX NIFTY / GIFT NIFTY pre-open for gap direction",
+      "Check US closing (S&P, Nasdaq) for sentiment carry",
+      "Check overnight news (RBI, Fed, geopolitical, earnings of index heavyweights)",
+      "Note expiry day for each index — avoid fresh CE/PE buys after 14:30 on expiry day"
+    ],
+    "perTradeChecklist": [
+      "Define stop in points BEFORE entry",
+      "Define target 1 (1:1) and target 2 (1:2)",
+      "Premium risk: if option premium < 30, stop = 30% of premium; if > 100, stop = 20%",
+      "Time stop: exit if no progress within 20 min after entry"
+    ]
+  },
+  "intraday_scan": {
+    "enabled": true,
+    "intervalMinutes": 5,
+    "marketHoursOnly": true,
+    "emitIdeasTo": "/Users/akshatsachani/Projects/trading-flow/data/ideas",
+    "saveSessionsTo": "/Users/akshatsachani/Projects/trading-flow/data/sessions",
+    "keepLastDays": 3
+  },
+  "engineRules": {
+    "_doc": "V1 quality-layer config. mode=demoteOnly means filters only annotate confidence; no idea is blocked except for dedupe duplicates. Flip individual filters or mode in V2.",
+    "mode": "demoteOnly",
+    "dedupe": { "cooldownMinutes": 15, "blockIfOpenSameSymbol": true },
+    "vix": { "normalMax": 15, "elevatedMax": 18 },
+    "volume": { "minLegRatio": 1.2, "lookbackBars": 20 },
+    "chop": { "minAdx15m": 20, "hardFloorAdx": 15 },
+    "openingRange": { "windowMinutes": 30 },
+    "gap": { "flatThresholdPct": 0.15 },
+    "dailyBias": { "mode": "noConflict" }
+  },
+  "limitations": [
+    "MCP cannot read live NSE Option Chain — OI/PCR/Max Pain checks must be done manually or via a separate fetcher (planned)",
+    "MCP cannot read Greeks (Delta/Theta/Vega) — strike selection guidance is heuristic",
+    "MCP cannot read INDIAVIX unless chart is on it — recommend keeping a side tab",
+    "No autotrading — all signals are advisory; user executes via their broker"
+  ]
+}

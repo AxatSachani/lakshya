@@ -1,0 +1,34 @@
+# ── secrets & credentials ──────────────────────────────
+# NEVER commit these — Angel One + Telegram + Postgres creds live here
+.env
+.env.*
+data/credentials/
+angel_session.json
+
+# ── runtime data (private trading data) ────────────────
+# SQLite DBs, logs, session dumps, idea outputs, backups
+data/
+!data/.gitkeep
+
+# ── build artifacts ────────────────────────────────────
+node_modules/
+ui/v2/build/
+ui/v2/.svelte-kit/
+dist/
+*.log
+
+# ── OS / editor ────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# ── Claude Code local config ───────────────────────────
+.claude/
+
+# ── temp / scratch ─────────────────────────────────────
+tmp/
+scratch/
+*.tmp

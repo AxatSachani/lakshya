@@ -1,0 +1,16 @@
+{
+  "name": "trading-flow-archive",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Postgres archive for trading-flow ideas",
+  "scripts": {
+    "sync": "node scripts/sync_now.js",
+    "migrate-existing": "node scripts/migrate_existing.js",
+    "backup": "node scripts/backup.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "pg": "^8.13.1"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "trading-flow-ui",
+  "version": "0.1.0",
+  "description": "Local browser dashboard for trading-flow",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "v2:dev": "cd v2 && npm run dev",
+    "v2:build": "cd v2 && npm run build",
+    "v2:install": "cd v2 && npm install"
+  },
+  "dependencies": {
+    "axios": "^1.16.1",
+    "dotenv": "^17.4.2",
+    "express": "^4.21.1",
+    "pg": "^8.21.0",
+    "ws": "^8.21.0"
+  }
+}

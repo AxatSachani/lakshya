@@ -1,0 +1,20 @@
+{
+  "name": "angel-one",
+  "version": "0.1.0",
+  "description": "Angel One SmartAPI client for trading-flow (read-only)",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test-auth": "node scripts/test_auth.js",
+    "refresh-instruments": "node scripts/refresh_instruments.js",
+    "test-ltp": "node scripts/test_ltp.js",
+    "test-chain": "node scripts/test_option_chain.js",
+    "test-ws": "node scripts/test_ws.js"
+  },
+  "dependencies": {
+    "axios": "^1.7.7",
+    "dotenv": "^16.4.5",
+    "otplib": "^12.0.1",
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <!-- Lakshya — target precision. Concentric rings + bull-green bullseye + amber arrow strike. -->
+  <!-- Background pill so the mark stands out on light browser tab strips -->
+  <rect width="32" height="32" rx="7" fill="#0d1117"/>
+  <!-- Outer ring -->
+  <circle cx="16" cy="16" r="11.5" stroke="#58a6ff" stroke-width="2"/>
+  <!-- Middle ring (subtle) -->
+  <circle cx="16" cy="16" r="6.5" stroke="#58a6ff" stroke-width="1.4" opacity="0.55"/>
+  <!-- Bullseye -->
+  <circle cx="16" cy="16" r="2.4" fill="#14d68a"/>
+  <!-- Arrow shaft striking from upper-right toward center -->
+  <line x1="28" y1="4" x2="19" y2="13" stroke="#ffb547" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Arrowhead at impact -->
+  <path d="M22.5 11 L19 13 L20.8 16.5" stroke="#ffb547" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <!-- Fletching at tail -->
+  <path d="M28 4 L25.8 8 L23.5 6.5" stroke="#ffb547" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>
