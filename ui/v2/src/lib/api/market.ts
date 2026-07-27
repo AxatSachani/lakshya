@@ -25,5 +25,51 @@ export const market = {
   strikeSnapshot: (sym: string) => api.get<StrikeSnapshot>(`/api/strike/${encodeURIComponent(sym)}/snapshot`),
   strikeCandles: (sym: string, tf: string = '5') => api.get<StrikeCandles>(`/api/strike/${encodeURIComponent(sym)}/candles?tf=${tf}`),
   archiveHealth: () => api.get<{ ok: boolean; latencyMs: number; lastSync: { id: string; run_at: string; trigger: string; ideas_inserted: number; ideas_updated: number; status: string; error: string | null } | null }>('/api/archive/health'),
-  archiveSync: () => api.post<{ trigger: string; duration_ms: number; ideas_inserted: number; ideas_updated: number; ideas_unchanged: number; status: string; error: string | null }>('/api/archive/sync', { trigger: 'manual', scope: 'today' })
+  archiveSync: () => api.post<{ trigger: string; duration_ms: number; ideas_inserted: number; ideas_updated: number; ideas_unchanged: number; status: string; error: string | null }>('/api/archive/sync', { trigger: 'manual', scope: 'today' }),
+
+  // ── Anticipation engine v2 ────────────────────────────────
+  levels: (u: string, date?: string) =>
+    api.get<{ ok: boolean; data: DailyLevels | null; fallback?: boolean }>(`/api/levels/${encodeURIComponent(u)}${date ? `?date=${date}` : ''}`),
+  fvg: (u: string, tf?: string) =>
+    api.get<{ ok: boolean; data: FvgZone[] }>(`/api/fvg/${encodeURIComponent(u)}${tf ? `?tf=${tf}` : ''}`),
+  orderBlocks: (u: string, tf?: string) =>
+    api.get<{ ok: boolean; data: OrderBlock[] }>(`/api/order-blocks/${encodeURIComponent(u)}${tf ? `?tf=${tf}` : ''}`),
+  watchlist: (u?: string) =>
+    api.get<{ ok: boolean; data: WatchlistSignal[] }>(`/api/watchlist${u ? `?symbol=${encodeURIComponent(u)}` : ''}`),
+  maxPainHistory: (u: string, sinceHours = 8) =>
+    api.get<{ ok: boolean; data: MaxPainPoint[] }>(`/api/max-pain/${encodeURIComponent(u)}?sinceHours=${sinceHours}`),
+  basis: (u: string) =>
+    api.get<{ ok: boolean; data: BasisSnapshot | null }>(`/api/basis/${encodeURIComponent(u)}`),
 };
+
+// ── Anticipation-engine response types ─────────────────
+export interface DailyLevels {
+  symbol: string; trade_date: string;
+  prev_close: number | null; pdh: number | null; pdl: number | null;
+  poc: number | null; vah: number | null; val: number | null;
+  naked_poc?: Array<{ trade_date: string; poc: number }>;
+}
+export interface FvgZone {
+  id: number; symbol: string; timeframe: string; direction: 'bullish' | 'bearish';
+  top: number; bottom: number; formed_at: string; status: string;
+}
+export interface OrderBlock {
+  id: number; symbol: string; timeframe: string; direction: 'bullish' | 'bearish';
+  top: number; bottom: number; formed_at: string; status: string; displacement_atr: number | null;
+}
+export interface WatchlistSignal {
+  id: number; symbol: string; direction: 'bullish' | 'bearish';
+  score: number; factors: Record<string, unknown>; spot_at_emit: number | null;
+  created_at: string; expires_at: string;
+}
+export interface MaxPainPoint {
+  symbol: string; ts: string; max_pain: number; spot: number | null; delta_from_open: number | null;
+}
+export interface BasisSnapshot {
+  underlying: string;
+  spot: number; fut: number; fut_symbol: string;
+  basis_pts: number; basis_bps: number; delta_bps_5m: number | null;
+  state: 'flat' | 'widening' | 'compressing' | 'inverted';
+  direction: 'flat' | 'bullish' | 'bearish';
+  samples: number;
+}

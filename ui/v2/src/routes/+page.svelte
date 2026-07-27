@@ -10,6 +10,8 @@
   import IdeasSummary from '$lib/components/IdeasSummary.svelte';
   import BreadthPanel from '$lib/components/BreadthPanel.svelte';
   import SyncBar from '$lib/components/SyncBar.svelte';
+  import MaxPainDrift from '$lib/components/MaxPainDrift.svelte';
+  import LevelsBasisWidget from '$lib/components/LevelsBasisWidget.svelte';
   import { marketStatus } from '$lib/stores/marketHours';
   import { indexCardsVisible } from '$lib/stores/scrollState';
 
@@ -156,6 +158,17 @@
       <BreadthPanel />
     </div>
     <IdeasSummary />
+  </div>
+
+  <!-- V2 anticipation-engine strip: per-index Max Pain drift + prior-day
+       levels + futures basis. Small panels — dense, non-blocking. -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+    {#each indices as u}
+      <div class="flex flex-col gap-3">
+        <LevelsBasisWidget underlying={u} />
+        <MaxPainDrift underlying={u} />
+      </div>
+    {/each}
   </div>
 
   <!-- Lower row: F&O movers full width -->

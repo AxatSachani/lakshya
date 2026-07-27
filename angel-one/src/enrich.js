@@ -1,5 +1,6 @@
 // Enrich a CE_buy / PE_buy idea with options context: strike pick, IV regime, OI/Max Pain bias, theta cost estimate.
 import { buildChain, pickStrikeForCE, pickStrikeForPE, findATM } from './optionChain.js';
+import { scoreOiFlow } from './oiFlow.js';
 
 const NORMALIZE = {
   'NSE:NIFTY': 'NIFTY',
@@ -154,6 +155,10 @@ export async function enrichIdea(idea) {
       maxPain: { strike: maxPain, bias: maxPainBias },
       pcr: { value: pcr, bias: pcrBias },
       confidenceAdjustments: adjustments,
+      // V2 anticipation-engine: OI flow score at emit time. Cheap side-effect
+      // of already having the chain built — cache it so the scanner observer
+      // doesn't need to redo the work.
+      oiFlow: scoreOiFlow(chain),
     },
   };
 }

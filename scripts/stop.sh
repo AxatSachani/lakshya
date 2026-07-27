@@ -23,6 +23,7 @@ CRON_AGENTS=(
   com.tradingflow.archive-sync
   com.tradingflow.archive-backup
   com.tradingflow.constituents
+  com.tradingflow.levels
 )
 
 KEEP_SCANNER=false

@@ -139,6 +139,251 @@ _ensureCol('auto_label_trail_status',  'TEXT');     // hit_trail | hit_sl | hit_
 _ensureCol('auto_label_trail_at',      'TEXT');
 _ensureCol('auto_label_trail_price',   'REAL');
 
+// ── V4: Anticipation-engine schema ──────────────────────────────────
+// New leading-signal surfaces (OI flow, tape, basis, breadth), structural
+// context (levels, FVG, OBs), and a two-stage watchlist → trigger table.
+// Every table is intraday-scoped; retention job below prunes older than 30d.
+_ensureCol('engine_version',        'TEXT');   // 'v1' | 'v2' — which engine emitted the idea
+_ensureCol('watchlist_signal_id',   'INTEGER');// FK to watchlist_signals.id when V2 promoted a pending signal
+_ensureCol('entry_context_json',    'TEXT');   // { level|fvg|ob that triggered entry, factor snapshot at emit }
+
+db.exec(`
+  -- D1: prior-day + volume-profile levels, computed nightly per index
+  CREATE TABLE IF NOT EXISTS daily_levels (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol         TEXT NOT NULL,
+    trade_date     TEXT NOT NULL,                -- IST date the levels are FOR (today's session)
+    prev_close     REAL,
+    pdh            REAL,
+    pdl            REAL,
+    poc            REAL,
+    vah            REAL,
+    val            REAL,
+    naked_poc_json TEXT,                          -- prior-day POCs still untested (magnet list)
+    computed_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(symbol, trade_date)
+  );
+  CREATE INDEX IF NOT EXISTS idx_daily_levels_symbol_date ON daily_levels(symbol, trade_date DESC);
+
+  -- D2: Fair Value Gaps detected across timeframes
+  CREATE TABLE IF NOT EXISTS fvg_zones (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol         TEXT NOT NULL,
+    timeframe      TEXT NOT NULL,                -- '5m' | '15m' | '1H'
+    direction      TEXT NOT NULL,                -- 'bullish' | 'bearish'
+    top            REAL NOT NULL,
+    bottom         REAL NOT NULL,
+    formed_at      TEXT NOT NULL,                -- IST ISO
+    formed_bar_ts  INTEGER NOT NULL,             -- unix seconds of the confirming bar
+    status         TEXT NOT NULL DEFAULT 'formed', -- formed | partial | filled | invalidated
+    partial_at     TEXT,
+    filled_at      TEXT,
+    invalidated_at TEXT,
+    last_price     REAL,                          -- price at last status update
+    UNIQUE(symbol, timeframe, direction, formed_bar_ts)
+  );
+  CREATE INDEX IF NOT EXISTS idx_fvg_symbol_tf_status ON fvg_zones(symbol, timeframe, status);
+  CREATE INDEX IF NOT EXISTS idx_fvg_formed ON fvg_zones(formed_at DESC);
+
+  -- D3: Order Blocks (last opposite candle before a displacement leg)
+  CREATE TABLE IF NOT EXISTS order_blocks (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol         TEXT NOT NULL,
+    timeframe      TEXT NOT NULL,
+    direction      TEXT NOT NULL,                -- 'bullish' | 'bearish'
+    top            REAL NOT NULL,
+    bottom         REAL NOT NULL,
+    formed_at      TEXT NOT NULL,
+    formed_bar_ts  INTEGER NOT NULL,
+    displacement_atr REAL,                        -- how strong was the displacement (× ATR14)
+    status         TEXT NOT NULL DEFAULT 'active',-- active | mitigated | broken
+    mitigated_at   TEXT,
+    broken_at      TEXT,
+    UNIQUE(symbol, timeframe, direction, formed_bar_ts)
+  );
+  CREATE INDEX IF NOT EXISTS idx_ob_symbol_tf_status ON order_blocks(symbol, timeframe, status);
+
+  -- D4: two-stage watchlist — leading-pressure signals awaiting structural trigger
+  CREATE TABLE IF NOT EXISTS watchlist_signals (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol          TEXT NOT NULL,
+    direction       TEXT NOT NULL,               -- 'bullish' | 'bearish'
+    score           REAL NOT NULL,
+    factors_json    TEXT NOT NULL,               -- per-factor breakdown (oi, tape, basis, breadth, vix)
+    spot_at_emit    REAL,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    expires_at      TEXT NOT NULL,               -- 30 min default TTL
+    consumed_by_idea_id INTEGER,                  -- populated when a trigger converts this to an idea
+    expired_reason  TEXT                          -- 'ttl' | 'reversed' | 'consumed'
+  );
+  CREATE INDEX IF NOT EXISTS idx_wl_symbol_expires ON watchlist_signals(symbol, expires_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_wl_active ON watchlist_signals(symbol, expired_reason) WHERE expired_reason IS NULL;
+
+  -- D5: Max Pain drift per scan
+  CREATE TABLE IF NOT EXISTS max_pain_history (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol         TEXT NOT NULL,
+    ts             TEXT NOT NULL,                -- IST ISO
+    max_pain       INTEGER NOT NULL,
+    spot           REAL,
+    delta_from_open INTEGER                      -- signed pts vs first MP of session
+  );
+  CREATE INDEX IF NOT EXISTS idx_mp_symbol_ts ON max_pain_history(symbol, ts DESC);
+
+  -- D6: Market breadth snapshots (advance/decline + %-above-VWAP)
+  CREATE TABLE IF NOT EXISTS breadth_history (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol            TEXT NOT NULL,             -- 'NSE:NIFTY' | 'NSE:BANKNIFTY' | 'BSE:SENSEX'
+    ts                TEXT NOT NULL,
+    advance           INTEGER,
+    decline           INTEGER,
+    unchanged         INTEGER,
+    pct_above_vwap    REAL,
+    heavyweight_score REAL                       -- weighted direction of top-5 constituents
+  );
+  CREATE INDEX IF NOT EXISTS idx_breadth_symbol_ts ON breadth_history(symbol, ts DESC);
+`);
+
+// ── D8: retention (idempotent — call on scanner boot or from cron) ──
+// Anticipation-engine tables are all intraday-scoped; prune older than 30d
+// so the DB stays small. Kept public so a nightly agent can invoke it.
+export function pruneAnticipationHistory(days = 30) {
+  const cutoff = new Date(Date.now() - days * 86400 * 1000).toISOString();
+  const tables = ['max_pain_history', 'breadth_history', 'watchlist_signals'];
+  for (const t of tables) {
+    try { db.prepare(`DELETE FROM ${t} WHERE created_at < ? OR ts < ?`).run(cutoff, cutoff); }
+    catch { /* one of the two cols will always miss — SQLite raises; ignore */ }
+  }
+  // FVG/OB: prune only invalidated/filled/broken rows past cutoff (keep active ones indefinitely)
+  db.prepare(`DELETE FROM fvg_zones WHERE status IN ('filled','invalidated') AND formed_at < ?`).run(cutoff);
+  db.prepare(`DELETE FROM order_blocks WHERE status IN ('broken') AND formed_at < ?`).run(cutoff);
+  // daily_levels: keep 90d rolling
+  const cutoff90 = new Date(Date.now() - 90 * 86400 * 1000).toISOString().slice(0, 10);
+  db.prepare(`DELETE FROM daily_levels WHERE trade_date < ?`).run(cutoff90);
+}
+
+// ── helpers per new table ──────────────────────────────────────────
+const _upsertDailyLevels = db.prepare(`
+  INSERT INTO daily_levels (symbol, trade_date, prev_close, pdh, pdl, poc, vah, val, naked_poc_json)
+  VALUES (@symbol, @trade_date, @prev_close, @pdh, @pdl, @poc, @vah, @val, @naked_poc_json)
+  ON CONFLICT(symbol, trade_date) DO UPDATE SET
+    prev_close = excluded.prev_close,
+    pdh = excluded.pdh, pdl = excluded.pdl,
+    poc = excluded.poc, vah = excluded.vah, val = excluded.val,
+    naked_poc_json = excluded.naked_poc_json,
+    computed_at = datetime('now')
+`);
+export function saveDailyLevels(row) {
+  _upsertDailyLevels.run({
+    symbol: row.symbol,
+    trade_date: row.trade_date,
+    prev_close: row.prev_close ?? null,
+    pdh: row.pdh ?? null,
+    pdl: row.pdl ?? null,
+    poc: row.poc ?? null,
+    vah: row.vah ?? null,
+    val: row.val ?? null,
+    naked_poc_json: row.naked_poc ? JSON.stringify(row.naked_poc) : null,
+  });
+}
+export function getDailyLevels(symbol, trade_date) {
+  const r = db.prepare(`SELECT * FROM daily_levels WHERE symbol = ? AND trade_date = ?`).get(symbol, trade_date);
+  if (!r) return null;
+  return { ...r, naked_poc: r.naked_poc_json ? JSON.parse(r.naked_poc_json) : [] };
+}
+
+const _insertFvg = db.prepare(`
+  INSERT OR IGNORE INTO fvg_zones (symbol, timeframe, direction, top, bottom, formed_at, formed_bar_ts, last_price)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`);
+export function saveFvgZone(row) {
+  const r = _insertFvg.run(row.symbol, row.timeframe, row.direction, row.top, row.bottom, row.formed_at, row.formed_bar_ts, row.last_price ?? null);
+  return r.lastInsertRowid || null;
+}
+export function updateFvgStatus(id, status, last_price = null) {
+  const col = { partial: 'partial_at', filled: 'filled_at', invalidated: 'invalidated_at' }[status];
+  if (!col) return;
+  db.prepare(`UPDATE fvg_zones SET status = ?, ${col} = datetime('now'), last_price = ? WHERE id = ?`).run(status, last_price, id);
+}
+export function listFvgZones(symbol, { timeframe = null, status = null } = {}) {
+  let q = `SELECT * FROM fvg_zones WHERE symbol = ?`;
+  const args = [symbol];
+  if (timeframe) { q += ` AND timeframe = ?`; args.push(timeframe); }
+  if (status) {
+    if (Array.isArray(status)) { q += ` AND status IN (${status.map(() => '?').join(',')})`; args.push(...status); }
+    else { q += ` AND status = ?`; args.push(status); }
+  }
+  q += ` ORDER BY formed_at DESC LIMIT 200`;
+  return db.prepare(q).all(...args);
+}
+
+const _insertOb = db.prepare(`
+  INSERT OR IGNORE INTO order_blocks (symbol, timeframe, direction, top, bottom, formed_at, formed_bar_ts, displacement_atr)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`);
+export function saveOrderBlock(row) {
+  const r = _insertOb.run(row.symbol, row.timeframe, row.direction, row.top, row.bottom, row.formed_at, row.formed_bar_ts, row.displacement_atr ?? null);
+  return r.lastInsertRowid || null;
+}
+export function updateOrderBlockStatus(id, status) {
+  const col = { mitigated: 'mitigated_at', broken: 'broken_at' }[status];
+  if (!col) return;
+  db.prepare(`UPDATE order_blocks SET status = ?, ${col} = datetime('now') WHERE id = ?`).run(status, id);
+}
+export function listOrderBlocks(symbol, { timeframe = null, status = null } = {}) {
+  let q = `SELECT * FROM order_blocks WHERE symbol = ?`;
+  const args = [symbol];
+  if (timeframe) { q += ` AND timeframe = ?`; args.push(timeframe); }
+  if (status) {
+    if (Array.isArray(status)) { q += ` AND status IN (${status.map(() => '?').join(',')})`; args.push(...status); }
+    else { q += ` AND status = ?`; args.push(status); }
+  }
+  q += ` ORDER BY formed_at DESC LIMIT 200`;
+  return db.prepare(q).all(...args);
+}
+
+const _insertWl = db.prepare(`
+  INSERT INTO watchlist_signals (symbol, direction, score, factors_json, spot_at_emit, expires_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+`);
+export function saveWatchlistSignal(row) {
+  const ttlMin = row.ttl_min ?? 30;
+  const expires = new Date(Date.now() + ttlMin * 60 * 1000).toISOString();
+  const r = _insertWl.run(row.symbol, row.direction, row.score, JSON.stringify(row.factors || {}), row.spot_at_emit ?? null, expires);
+  return r.lastInsertRowid;
+}
+export function markWatchlistConsumed(id, ideaId) {
+  db.prepare(`UPDATE watchlist_signals SET consumed_by_idea_id = ?, expired_reason = 'consumed' WHERE id = ?`).run(ideaId, id);
+}
+export function expireStaleWatchlist(reason = 'ttl') {
+  db.prepare(`UPDATE watchlist_signals SET expired_reason = ? WHERE expired_reason IS NULL AND expires_at < datetime('now')`).run(reason);
+}
+export function listActiveWatchlist(symbol = null) {
+  const q = symbol
+    ? `SELECT * FROM watchlist_signals WHERE symbol = ? AND expired_reason IS NULL ORDER BY score DESC`
+    : `SELECT * FROM watchlist_signals WHERE expired_reason IS NULL ORDER BY score DESC`;
+  const args = symbol ? [symbol] : [];
+  return db.prepare(q).all(...args).map((r) => ({ ...r, factors: r.factors_json ? JSON.parse(r.factors_json) : {} }));
+}
+
+const _insertMp = db.prepare(`INSERT INTO max_pain_history (symbol, ts, max_pain, spot, delta_from_open) VALUES (?, ?, ?, ?, ?)`);
+export function saveMaxPainSnap(row) {
+  _insertMp.run(row.symbol, row.ts, row.max_pain, row.spot ?? null, row.delta_from_open ?? null);
+}
+export function getMaxPainHistory(symbol, { sinceHours = 8 } = {}) {
+  const cutoff = new Date(Date.now() - sinceHours * 3600 * 1000).toISOString();
+  return db.prepare(`SELECT * FROM max_pain_history WHERE symbol = ? AND ts >= ? ORDER BY ts`).all(symbol, cutoff);
+}
+
+const _insertBr = db.prepare(`INSERT INTO breadth_history (symbol, ts, advance, decline, unchanged, pct_above_vwap, heavyweight_score) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+export function saveBreadthSnap(row) {
+  _insertBr.run(row.symbol, row.ts, row.advance ?? null, row.decline ?? null, row.unchanged ?? null, row.pct_above_vwap ?? null, row.heavyweight_score ?? null);
+}
+export function getBreadthHistory(symbol, { sinceHours = 8 } = {}) {
+  const cutoff = new Date(Date.now() - sinceHours * 3600 * 1000).toISOString();
+  return db.prepare(`SELECT * FROM breadth_history WHERE symbol = ? AND ts >= ? ORDER BY ts`).all(symbol, cutoff);
+}
+
 const insertIdea = db.prepare(`
   INSERT INTO ideas (
     created_at, ist_time, symbol, trade_type, direction, spot, confidence,

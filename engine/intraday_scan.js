@@ -31,6 +31,22 @@ try {
 } catch (e) {
   process.stderr.write(`[db] persistence disabled (${e.message.split('\n')[0]})\n`);
 }
+
+// ── V2 anticipation-engine observer modules (Phase 1) ──
+// These run alongside V1 emit and populate the new tables so we build up
+// signal history for backtesting + the Phase 2 watchlist scorer. They do
+// NOT gate V1 emit decisions in Phase 1.
+let scoreOiFlow, recordMpDrift, scoreTape, scoreBasis, scanFvg, scanOrderBlocks;
+try {
+  ({ scoreOiFlow } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'oiFlow.js')));
+  ({ recordAndClassify: recordMpDrift } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'maxPainDrift.js')));
+  ({ scoreTape } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'tape.js')));
+  ({ scoreBasis } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'basis.js')));
+  ({ scanFvg } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'fvg.js')));
+  ({ scanOrderBlocks } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'orderBlocks.js')));
+} catch (e) {
+  process.stderr.write(`[v2] observer modules failed to load (${e.message.split('\n')[0]}) — anticipation-engine data will not populate\n`);
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => process.stderr.write(a.join(' ') + '\n');
 
@@ -708,6 +724,76 @@ async function main() {
       try { saveIdea(idea, session.istTime); log(`[db] saved idea ${symbol} ${idea.trade_type} qs=${idea.enrichment?.qualityScore ?? '?'}`); }
       catch (e) { log(`[db] save failed: ${e.message}`); }
     }
+
+    // ── V2 Phase 1 observers (chain-dependent) ──
+    // OI-flow was scored inside enrichIdea (cheap since chain was built there).
+    // Just read the summary off the enrichment blob.
+    if (idea.enrichment?.oiFlow) {
+      session.v2 = session.v2 || {};
+      session.v2[symbol] = { ...(session.v2[symbol] || {}), oiFlow: idea.enrichment.oiFlow };
+      log(`[v2] ${symbol} oiFlow=${idea.enrichment.oiFlow.direction} score=${idea.enrichment.oiFlow.score}`);
+    }
+    if (recordMpDrift && idea.enrichment?.maxPain?.strike && idea.spot) {
+      try {
+        const mp = recordMpDrift(symbol, idea.enrichment.maxPain.strike, idea.spot, session.istTime);
+        session.v2 = session.v2 || {};
+        session.v2[symbol] = { ...(session.v2[symbol] || {}), maxPainDrift: mp };
+        log(`[v2] ${symbol} MP=${mp.max_pain} ΔfromOpen=${mp.delta_from_open} dir=${mp.direction}`);
+      } catch (e) { log(`[v2] mpDrift ${symbol} failed: ${e.message}`); }
+    }
+  }
+
+  // ── V2 Phase 1: chain-independent observers per symbol ──
+  // These are cheap (single-quote or bar-cache reads) so we run them for every
+  // watchlist symbol regardless of whether an idea emerged. Result: continuous
+  // tape / basis / FVG / OB history for backtest + Phase 2.
+  for (const symbol of rules.watchlist) {
+    const underlying = symbol.replace(/^(NSE|BSE):/, '');
+    session.v2 = session.v2 || {};
+    session.v2[symbol] = session.v2[symbol] || {};
+
+    if (scoreTape) {
+      try {
+        const t = await scoreTape(underlying);
+        if (t) {
+          session.v2[symbol].tape = t;
+          log(`[v2] ${symbol} tape ratio=${t.ratio} ${t.direction}`);
+        }
+      } catch (e) { log(`[v2] tape ${symbol} failed: ${e.message}`); }
+    }
+    if (scoreBasis) {
+      try {
+        const b = await scoreBasis(underlying);
+        if (b) {
+          session.v2[symbol].basis = b;
+          log(`[v2] ${symbol} basis=${b.basis_pts} state=${b.state}`);
+        }
+      } catch (e) { log(`[v2] basis ${symbol} failed: ${e.message}`); }
+    }
+    // FVG + OB per timeframe using cached bars
+    if (scanFvg || scanOrderBlocks) {
+      const fvgSummary = {}, obSummary = {};
+      for (const tf of ['5m', '15m', '1H']) {
+        const bars = barsCache.get(`${symbol}:${tf}`);
+        if (!bars?.length) continue;
+        try {
+          if (scanFvg) {
+            const { created, lifecycle } = scanFvg(symbol, tf, bars);
+            fvgSummary[tf] = { created: created.length, ...lifecycle };
+          }
+          if (scanOrderBlocks) {
+            const { created, lifecycle } = scanOrderBlocks(symbol, tf, bars);
+            obSummary[tf] = { created: created.length, ...lifecycle };
+          }
+        } catch (e) { log(`[v2] fvg/ob ${symbol} ${tf} failed: ${e.message}`); }
+      }
+      session.v2[symbol].fvg = fvgSummary;
+      session.v2[symbol].orderBlocks = obSummary;
+      const fvgTotal = Object.values(fvgSummary).reduce((s, v) => s + (v?.created || 0), 0);
+      const obTotal = Object.values(obSummary).reduce((s, v) => s + (v?.created || 0), 0);
+      if (fvgTotal || obTotal) log(`[v2] ${symbol} FVG new=${fvgTotal} OB new=${obTotal}`);
+    }
+    await sleep(200); // gentle pacing
   }
 
   session.finishedAt = new Date().toISOString();

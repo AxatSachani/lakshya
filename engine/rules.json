@@ -2,17 +2,65 @@
   "_doc": "Indian index options (NIFTY/BANKNIFTY/SENSEX) intraday CE/PE buying. Rules tuned for 5m/15m/1H multi-timeframe directional setups. Position sizing and execution are user's responsibility.",
   "market": "INDIA",
   "timezone": "Asia/Kolkata",
-  "marketHours": { "open": "09:15", "close": "15:30", "days": [1, 2, 3, 4, 5] },
-  "watchlist": ["NSE:NIFTY", "NSE:BANKNIFTY", "BSE:SENSEX"],
-  "expiryDay": { "NSE:NIFTY": "Thursday", "NSE:BANKNIFTY": "Wednesday", "BSE:SENSEX": "Friday" },
-  "timeframes": ["5m", "15m", "1H"],
+  "marketHours": {
+    "open": "09:15",
+    "close": "15:30",
+    "days": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "watchlist": [
+    "NSE:NIFTY",
+    "NSE:BANKNIFTY",
+    "BSE:SENSEX"
+  ],
+  "expiryDay": {
+    "NSE:NIFTY": "Thursday",
+    "NSE:BANKNIFTY": "Wednesday",
+    "BSE:SENSEX": "Friday"
+  },
+  "timeframes": [
+    "5m",
+    "15m",
+    "1H"
+  ],
   "contextTimeframe": "1D",
   "requiredIndicators": [
-    { "key": "ema20", "name": "Moving Average Exponential", "inputs": { "in_0": 20 } },
-    { "key": "ema50", "name": "Moving Average Exponential", "inputs": { "in_0": 50 } },
-    { "key": "rsi",   "name": "Relative Strength Index",    "inputs": { "in_0": 14 } },
-    { "key": "macd",  "name": "MACD",                        "inputs": {} },
-    { "key": "vwap",  "name": "Volume Weighted Average Price", "inputs": {} }
+    {
+      "key": "ema20",
+      "name": "Moving Average Exponential",
+      "inputs": {
+        "in_0": 20
+      }
+    },
+    {
+      "key": "ema50",
+      "name": "Moving Average Exponential",
+      "inputs": {
+        "in_0": 50
+      }
+    },
+    {
+      "key": "rsi",
+      "name": "Relative Strength Index",
+      "inputs": {
+        "in_0": 14
+      }
+    },
+    {
+      "key": "macd",
+      "name": "MACD",
+      "inputs": {}
+    },
+    {
+      "key": "vwap",
+      "name": "Volume Weighted Average Price",
+      "inputs": {}
+    }
   ],
   "biasCriteria": {
     "bullish": [
@@ -75,7 +123,7 @@
     "maxPositionSize": "2% of portfolio per trade (premium paid, not notional)",
     "maxConcurrentTrades": 2,
     "stopLossRequired": true,
-    "riskRewardMinimum": 2.0,
+    "riskRewardMinimum": 2,
     "preSessionChecklist": [
       "Check INDIAVIX level (>18 = high IV, prefer spreads over naked CE/PE)",
       "Check SGX NIFTY / GIFT NIFTY pre-open for gap direction",
@@ -101,13 +149,31 @@
   "engineRules": {
     "_doc": "V1 quality-layer config. mode=demoteOnly means filters only annotate confidence; no idea is blocked except for dedupe duplicates. Flip individual filters or mode in V2.",
     "mode": "demoteOnly",
-    "dedupe": { "cooldownMinutes": 15, "blockIfOpenSameSymbol": true },
-    "vix": { "normalMax": 15, "elevatedMax": 18 },
-    "volume": { "minLegRatio": 1.2, "lookbackBars": 20 },
-    "chop": { "minAdx15m": 20, "hardFloorAdx": 15 },
-    "openingRange": { "windowMinutes": 30 },
-    "gap": { "flatThresholdPct": 0.15 },
-    "dailyBias": { "mode": "noConflict" }
+    "dedupe": {
+      "cooldownMinutes": 15,
+      "blockIfOpenSameSymbol": true
+    },
+    "vix": {
+      "normalMax": 15,
+      "elevatedMax": 18
+    },
+    "volume": {
+      "minLegRatio": 1.2,
+      "lookbackBars": 20
+    },
+    "chop": {
+      "minAdx15m": 20,
+      "hardFloorAdx": 15
+    },
+    "openingRange": {
+      "windowMinutes": 30
+    },
+    "gap": {
+      "flatThresholdPct": 0.15
+    },
+    "dailyBias": {
+      "mode": "noConflict"
+    }
   },
   "limitations": [
     "MCP cannot read live NSE Option Chain — OI/PCR/Max Pain checks must be done manually or via a separate fetcher (planned)",

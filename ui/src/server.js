@@ -33,6 +33,8 @@ import {
   closeIdeaWithReason,
   getSetting, setSetting, getAllSettings,
   setIdeaQty,
+  getDailyLevels, listFvgZones, listOrderBlocks,
+  getMaxPainHistory, getBreadthHistory, listActiveWatchlist,
 } from './db.js';
 import { runAutoLabel } from './auto_label.js';
 import { buildArchiveRouter } from './archive_api.js';
@@ -630,6 +632,109 @@ app.get('/api/bias', (_req, res) => {
     }
   }
   res.json({ startedAt: s.startedAt, istTime: s.istTime, results: trim });
+});
+
+// ── Anticipation engine v2 — leading-signal & structural-context APIs ──
+// These endpoints back the dashboard widgets that show OI flow, MP drift,
+// tape, futures basis, prior-day levels, FVG zones, and order blocks.
+// All return `{ ok: true, data }` on success — thin wrappers over db.js helpers.
+
+// Normalize a symbol param: accept "NIFTY", "nifty", "NSE:NIFTY", "nse:nifty"
+function _normSymbol(param) {
+  const u = String(param || '').toUpperCase();
+  if (u.includes(':')) return u;
+  if (u === 'SENSEX') return 'BSE:SENSEX';
+  return `NSE:${u}`;
+}
+function _todayIST() {
+  const d = nowIST();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+// E1: prior-day levels for chart / widget
+app.get('/api/levels/:symbol', (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    const date = req.query.date || _todayIST();
+    const row = getDailyLevels(symbol, date);
+    // Fallback: fetch most recent computed row if today's not yet in
+    if (!row) {
+      const fallback = db.prepare(
+        `SELECT * FROM daily_levels WHERE symbol = ? ORDER BY trade_date DESC LIMIT 1`
+      ).get(symbol);
+      if (fallback) {
+        const r = { ...fallback, naked_poc: fallback.naked_poc_json ? JSON.parse(fallback.naked_poc_json) : [] };
+        return res.json({ ok: true, data: r, fallback: true });
+      }
+      return res.json({ ok: true, data: null });
+    }
+    res.json({ ok: true, data: row });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// E2: active FVG zones
+app.get('/api/fvg/:symbol', (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    const timeframe = req.query.tf || null;
+    const status = req.query.status ? String(req.query.status).split(',') : ['formed', 'partial'];
+    res.json({ ok: true, data: listFvgZones(symbol, { timeframe, status }) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// E3: active order blocks
+app.get('/api/order-blocks/:symbol', (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    const timeframe = req.query.tf || null;
+    const status = req.query.status ? String(req.query.status).split(',') : ['active'];
+    res.json({ ok: true, data: listOrderBlocks(symbol, { timeframe, status }) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// E4: watchlist (pending pressure signals — Phase 2 populates)
+app.get('/api/watchlist', (req, res) => {
+  try {
+    const symbol = req.query.symbol ? _normSymbol(req.query.symbol) : null;
+    res.json({ ok: true, data: listActiveWatchlist(symbol) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// E5: intraday Max Pain drift series
+app.get('/api/max-pain/:symbol', (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    const sinceHours = Number(req.query.sinceHours || 8);
+    res.json({ ok: true, data: getMaxPainHistory(symbol, { sinceHours }) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// E5c: live futures basis snapshot (invoked by F6 widget)
+let _basisModPromise = null;
+async function _loadBasisMod() {
+  if (!_basisModPromise) {
+    _basisModPromise = import(join(PROJECT_ROOT, 'angel-one', 'src', 'basis.js')).catch(() => null);
+  }
+  return _basisModPromise;
+}
+app.get('/api/basis/:symbol', async (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    const underlying = symbol.split(':')[1];
+    const mod = await _loadBasisMod();
+    if (!mod) return res.status(500).json({ ok: false, error: 'basis module unavailable' });
+    const snap = await mod.scoreBasis(underlying);
+    res.json({ ok: true, data: snap });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// E5b: breadth series (bonus — F6 widget will consume)
+app.get('/api/breadth-history/:symbol', (req, res) => {
+  try {
+    const symbol = _normSymbol(req.params.symbol);
+    const sinceHours = Number(req.query.sinceHours || 8);
+    res.json({ ok: true, data: getBreadthHistory(symbol, { sinceHours }) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
 // Persistent ideas — open / today / all
