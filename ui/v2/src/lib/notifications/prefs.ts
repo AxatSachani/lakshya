@@ -22,6 +22,7 @@ export interface NotificationPrefs {
     idea_timestop: boolean;
     idea_trail_break: boolean;
     idea_partial_book: boolean;
+    idea_thesis_invalidated: boolean;
   };
   // Sound selection per priority level. 'synth' falls back to Web Audio synthesis.
   soundChoice: {
@@ -49,6 +50,7 @@ const DEFAULT: NotificationPrefs = {
     idea_timestop: false,
     idea_trail_break: false,
     idea_partial_book: false,
+    idea_thesis_invalidated: false,
   },
   soundChoice: {
     critical: 'alert',

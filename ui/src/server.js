@@ -35,6 +35,7 @@ import {
   setIdeaQty,
   getDailyLevels, listFvgZones, listOrderBlocks,
   getMaxPainHistory, getBreadthHistory, listActiveWatchlist,
+  getFvgZoneById, getOrderBlockById, markThesisInvalidated,
 } from './db.js';
 import { runAutoLabel } from './auto_label.js';
 import { buildArchiveRouter } from './archive_api.js';
@@ -391,6 +392,51 @@ async function _runOpenIdeaChecks() {
       }
     }
 
+    // ---- P3.V2.3: THESIS INVALIDATION ----
+    // The FVG/OB/reclaim setup that caused the emit can die while the trade
+    // is still open. When the underlying zone flips to filled/invalidated/
+    // broken, the reason to hold the trade is gone — riding it to SL is
+    // hope, not thesis. Auto-dismiss. Fired once per idea.
+    if (!idea.thesis_invalidated_at && (idea.engine_version === 'v2' || r.engine_version === 'v2')) {
+      let inv = null;
+      let ec = null;
+      try { ec = idea.entry_context || (r.entry_context_json ? JSON.parse(r.entry_context_json) : null); }
+      catch { ec = null; }
+      if (ec?.fvg_id) {
+        const z = getFvgZoneById(ec.fvg_id);
+        if (z && ['filled', 'invalidated'].includes(z.status)) {
+          inv = {
+            reason: `fvg_${z.status}`,
+            zone: { id: z.id, timeframe: z.timeframe, top: z.top, bottom: z.bottom, direction: z.direction, status: z.status },
+          };
+        }
+      } else if (ec?.ob_id) {
+        const z = getOrderBlockById(ec.ob_id);
+        if (z && z.status === 'broken') {
+          inv = {
+            reason: 'ob_broken',
+            zone: { id: z.id, timeframe: z.timeframe, top: z.top, bottom: z.bottom, direction: z.direction, status: z.status },
+          };
+        }
+      }
+      if (inv) {
+        try {
+          markThesisInvalidated(idea.id, inv.reason);
+          closeIdeaWithReason(idea.id, 'dismissed', `thesis_invalidated:${inv.reason}`);
+          const payload = {
+            id: idea.id, symbol: idea.symbol, trade_type: idea.trade_type,
+            strike: idea.strike, leg_symbol: idea.leg_symbol,
+            trigger_type: ec.trigger_type ?? null,
+            reason: inv.reason,
+            zone: inv.zone,
+          };
+          tickBus.emit('idea_thesis_invalidated', payload);
+          if (typeof _maybeSendTgAlert === 'function') _maybeSendTgAlert(idea, 'thesis_invalidated', payload);
+        } catch (e) { console.warn('[v2] thesis-invalidate close failed:', e.message); }
+        continue;  // skip remaining checks — idea is closed now
+      }
+    }
+
     // ---- Partial book at +20% MFE (V3 — calibration learnings) ----
     // 70% of trades peak in first 15 min; avg 90 min from peak to SL. This
     // alert catches the peak before it decays back into stop-out territory.
@@ -578,12 +624,14 @@ app.get('/api/stream', (req, res) => {
   const onTimestop = (data) => res.write(`event: idea_timestop\ndata: ${JSON.stringify(data)}\n\n`);
   const onTrailBreak = (data) => res.write(`event: idea_trail_break\ndata: ${JSON.stringify(data)}\n\n`);
   const onPartialBook = (data) => res.write(`event: idea_partial_book\ndata: ${JSON.stringify(data)}\n\n`);
+  const onThesisInvalidated = (data) => res.write(`event: idea_thesis_invalidated\ndata: ${JSON.stringify(data)}\n\n`);
   tickBus.on('tick', onTick);
   tickBus.on('option_tick', onOptionTick);
   tickBus.on('idea_created', onIdea);
   tickBus.on('idea_timestop', onTimestop);
   tickBus.on('idea_trail_break', onTrailBreak);
   tickBus.on('idea_partial_book', onPartialBook);
+  tickBus.on('idea_thesis_invalidated', onThesisInvalidated);
   const keepalive = setInterval(() => { try { res.write(`: ka\n\n`); } catch {} }, 20000);
 
   _ideaSubscribers++;
@@ -597,6 +645,7 @@ app.get('/api/stream', (req, res) => {
     tickBus.off('idea_timestop', onTimestop);
     tickBus.off('idea_trail_break', onTrailBreak);
     tickBus.off('idea_partial_book', onPartialBook);
+    tickBus.off('idea_thesis_invalidated', onThesisInvalidated);
     clearInterval(keepalive);
     _ideaSubscribers = Math.max(0, _ideaSubscribers - 1);
     // Only stop the OPEN watcher (time/trail/partial) when all SSE clients

@@ -151,6 +151,11 @@ _ensureCol('auto_label_trail_price',   'REAL');
 _ensureCol('engine_version',        'TEXT');   // 'v1' | 'v2' — which engine emitted the idea
 _ensureCol('watchlist_signal_id',   'INTEGER');// FK to watchlist_signals.id when V2 promoted a pending signal
 _ensureCol('entry_context_json',    'TEXT');   // { level|fvg|ob that triggered entry, factor snapshot at emit }
+// P3.V2.3: thesis-invalidation watcher stamp. Populated when the underlying
+// structural zone (FVG, OB) or reclaim level dies while the idea is still open.
+// Server auto-dismisses on this stamp so a fired-once check doesn't re-fire.
+_ensureCol('thesis_invalidated_at', 'TEXT');
+_ensureCol('thesis_invalidated_reason', 'TEXT');
 
 db.exec(`
   -- D1: prior-day + volume-profile levels, computed nightly per index
@@ -584,9 +589,24 @@ export function listOpenIdeasForWatcher() {
   return db.prepare(
     `SELECT id, created_at, symbol, trade_type, spot, stop, target_1, target_2,
             risk_points, leg_symbol, premium_at_emit,
-            timestop_notified_at, trail_notified_at
+            timestop_notified_at, trail_notified_at,
+            engine_version, entry_context_json, thesis_invalidated_at
      FROM ideas WHERE status = 'open' ORDER BY id`
   ).all();
+}
+
+// P3.V2.3: single-row lookups by id for the thesis-invalidation watcher.
+// Kept tight — only the columns the watcher needs to decide status.
+export function getFvgZoneById(id) {
+  return db.prepare(`SELECT id, symbol, timeframe, direction, top, bottom, status, formed_at, filled_at, invalidated_at, last_price FROM fvg_zones WHERE id = ?`).get(id) || null;
+}
+export function getOrderBlockById(id) {
+  return db.prepare(`SELECT id, symbol, timeframe, direction, top, bottom, displacement_atr, status, formed_at, mitigated_at, broken_at FROM order_blocks WHERE id = ?`).get(id) || null;
+}
+export function markThesisInvalidated(id, reason) {
+  db.prepare(
+    `UPDATE ideas SET thesis_invalidated_at = ?, thesis_invalidated_reason = ? WHERE id = ?`
+  ).run(new Date().toISOString(), reason, id);
 }
 
 // Write the auto-outcome labeler result. Idempotent — re-running overwrites.

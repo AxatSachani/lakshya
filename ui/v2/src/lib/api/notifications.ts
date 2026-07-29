@@ -6,7 +6,7 @@ import { api } from './client';
 export interface NotificationRow {
   id: number;
   created_at: string;
-  kind: 'idea' | 'idea_timestop' | 'idea_trail_break' | 'idea_partial_book' | 'system';
+  kind: 'idea' | 'idea_timestop' | 'idea_trail_break' | 'idea_partial_book' | 'idea_thesis_invalidated' | 'system';
   priority: 'critical' | 'high' | 'medium' | 'low' | 'info';
   title: string;
   body: string | null;

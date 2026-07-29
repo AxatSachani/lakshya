@@ -51,12 +51,27 @@ export interface IdeaPartialBookEvent {
   strike: number; leg_symbol: string;
   entry_price: number; current_price: number; return_pct: number;
 }
+// P3.V2.3: emitted when the FVG/OB that triggered a V2 idea flips to
+// filled/invalidated/broken. Server auto-dismisses the idea when this fires.
+export interface IdeaThesisInvalidatedEvent {
+  id: number; symbol: string; trade_type: string;
+  strike: number; leg_symbol: string;
+  trigger_type: string | null;
+  reason: string;                         // 'fvg_filled' | 'fvg_invalidated' | 'ob_broken'
+  zone: {
+    id: number; timeframe: string;
+    top: number; bottom: number;
+    direction: string; status: string;
+  };
+}
 type TimestopListener  = (e: IdeaTimestopEvent) => void;
 type TrailBreakListener = (e: IdeaTrailBreakEvent) => void;
 type PartialBookListener = (e: IdeaPartialBookEvent) => void;
+type ThesisInvalidatedListener = (e: IdeaThesisInvalidatedEvent) => void;
 const _timestopListeners  = new Set<TimestopListener>();
 const _trailBreakListeners = new Set<TrailBreakListener>();
 const _partialBookListeners = new Set<PartialBookListener>();
+const _thesisInvalidatedListeners = new Set<ThesisInvalidatedListener>();
 export function onIdeaTimestop(fn: TimestopListener): () => void {
   _timestopListeners.add(fn);
   return () => _timestopListeners.delete(fn);
@@ -68,6 +83,10 @@ export function onIdeaTrailBreak(fn: TrailBreakListener): () => void {
 export function onIdeaPartialBook(fn: PartialBookListener): () => void {
   _partialBookListeners.add(fn);
   return () => _partialBookListeners.delete(fn);
+}
+export function onIdeaThesisInvalidated(fn: ThesisInvalidatedListener): () => void {
+  _thesisInvalidatedListeners.add(fn);
+  return () => _thesisInvalidatedListeners.delete(fn);
 }
 
 let es: EventSource | null = null;
@@ -149,6 +168,16 @@ function _connect() {
       const ev = JSON.parse(e.data) as IdeaPartialBookEvent;
       _lastEventAt.set(Date.now());
       for (const fn of _partialBookListeners) {
+        try { fn(ev); } catch { /* listener errors must not poison others */ }
+      }
+    } catch { /* ignore */ }
+  });
+
+  es.addEventListener('idea_thesis_invalidated', (e: MessageEvent) => {
+    try {
+      const ev = JSON.parse(e.data) as IdeaThesisInvalidatedEvent;
+      _lastEventAt.set(Date.now());
+      for (const fn of _thesisInvalidatedListeners) {
         try { fn(ev); } catch { /* listener errors must not poison others */ }
       }
     } catch { /* ignore */ }

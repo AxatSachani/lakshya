@@ -12,6 +12,7 @@
     if (k === 'idea_timestop') return 'Time stop';
     if (k === 'idea_trail_break') return 'Trail break';
     if (k === 'idea_partial_book') return 'Partial book · +20% peak';
+    if (k === 'idea_thesis_invalidated') return 'Thesis dead · auto-dismissed';
     return 'New idea';
   }
   // V3: inline toast action — closes the idea with a reason tag so we can
@@ -37,11 +38,13 @@
   function borderClass(t: { kind: string; ce?: boolean }) {
     if (t.kind === 'idea') return t.ce ? 'border-accent-bull/45' : 'border-accent-bear/45';
     if (t.kind === 'idea_partial_book') return 'border-accent-bull/55';
+    if (t.kind === 'idea_thesis_invalidated') return 'border-accent-bear/55';
     return 'border-accent-warn/55';
   }
   function dotClass(t: { kind: string; ce?: boolean }) {
     if (t.kind === 'idea') return t.ce ? 'bg-accent-bull' : 'bg-accent-bear';
     if (t.kind === 'idea_partial_book') return 'bg-accent-bull';
+    if (t.kind === 'idea_thesis_invalidated') return 'bg-accent-bear';
     return 'bg-accent-warn';
   }
   function actionBtnClass(a: ToastAction) {

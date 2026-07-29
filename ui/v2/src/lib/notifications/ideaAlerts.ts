@@ -4,7 +4,9 @@
 import { get } from 'svelte/store';
 import {
   onIdeaCreated, onIdeaTimestop, onIdeaTrailBreak, onIdeaPartialBook,
+  onIdeaThesisInvalidated,
   type IdeaTimestopEvent, type IdeaTrailBreakEvent, type IdeaPartialBookEvent,
+  type IdeaThesisInvalidatedEvent,
 } from '$lib/stores/feed';
 import { notificationPrefs, shouldSilence, type Priority } from './prefs';
 import { playAlert } from './sound';
@@ -236,6 +238,51 @@ function onPartialBook(ev: IdeaPartialBookEvent) {
   }
 }
 
+// P3.V2.3: fires when the FVG/OB that produced a V2 idea has died. The
+// server has already auto-dismissed the idea; this alert tells the user
+// their held position (if they took it) no longer has a live thesis.
+function onThesisInvalidated(ev: IdeaThesisInvalidatedEvent) {
+  const ce = ev.trade_type === 'CE_buy';
+  const sym = shortSym(ev.symbol);
+  const sideLabel = ce ? 'CE' : 'PE';
+  const reasonLabel = ev.reason.replace(/_/g, ' ');
+  const title = `${sym} ${sideLabel} ${ev.strike ?? ''} · thesis dead`;
+  const body = `${reasonLabel} on ${ev.zone.timeframe} (${ev.zone.bottom}–${ev.zone.top}) · trigger ${ev.trigger_type ?? '—'}. Consider exiting.`;
+  const actions = [
+    { label: 'Mark exited', status: 'followed', reason: `thesis_invalidated:${ev.reason}` },
+    { label: 'Hold', status: 'followed', reason: 'manual' },
+  ];
+
+  const prefs = get(notificationPrefs);
+  const silenced = shouldSilence(prefs, 'idea_thesis_invalidated');
+
+  void addNotification({
+    kind: 'idea_thesis_invalidated', priority: 'critical', title, body,
+    href: ideaHrefById(ev), idea_id: ev.id, symbol: sym, strike: ev.strike ?? undefined,
+    trade_type: ev.trade_type, leg_symbol: ev.leg_symbol,
+    actions,
+    context: { reason: ev.reason, trigger_type: ev.trigger_type, zone: ev.zone },
+    toast_shown: !silenced, sound_played: !silenced && prefs.sound,
+    desktop_shown: !silenced && prefs.desktop,
+  });
+
+  if (silenced) return;
+
+  pushToast({
+    kind: 'idea_thesis_invalidated', title, body, href: ideaHrefById(ev), ce, ttlMs: 22000,
+    ideaId: ev.id, actions,
+  });
+  bumpTitleBadge();
+  if (prefs.sound) { try { playAlert(ce ? 'bear' : 'bull', 'critical'); } catch { /* */ } }
+  if (prefs.desktop) {
+    showDesktop({
+      title: `Thesis dead — ${title}`, body, tag: `thesis-${ev.id}`,
+      requireInteraction: true,
+      onClick: () => { const h = ideaHrefById(ev); if (h) window.location.href = h; },
+    });
+  }
+}
+
 export function startIdeaAlerts() {
   if (started) return;
   started = true;
@@ -244,6 +291,7 @@ export function startIdeaAlerts() {
   stops.push(onIdeaTimestop(onTimestop));
   stops.push(onIdeaTrailBreak(onTrailBreak));
   stops.push(onIdeaPartialBook(onPartialBook));
+  stops.push(onIdeaThesisInvalidated(onThesisInvalidated));
 }
 
 export function stopIdeaAlerts() {
