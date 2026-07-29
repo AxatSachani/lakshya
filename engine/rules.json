@@ -248,6 +248,39 @@
         "targetR2": 2
       }
     },
+    "session": {
+      "_doc": "P3.V2.4 \u2014 session microstructure varies by IST window, so the trigger palette changes with it. Historical 2-day WR by IST hour: 09:30=13.6% (opening auction noise), 10:30=27.8%, 11:30=45%, 12:30=50% (prime), 13:30=17.9% (pin drift), 14:30=0% (gamma cliff). Each window can override the score threshold, disable specific triggers, or suppress emit entirely. Windows are checked in order; the FIRST containing the current IST time wins. Windows not listed here use the base engineV2 config.",
+      "enabled": true,
+      "windows": [
+        {
+          "name": "opening",
+          "startIST": "09:15",
+          "endIST": "09:45",
+          "suppress": true,
+          "reason": "session:opening_auction_noise"
+        },
+        {
+          "name": "afternoon_pin",
+          "startIST": "13:30",
+          "endIST": "14:45",
+          "scoreThresholdOverride": 0.55,
+          "disabledTriggers": [
+            "anchored_vwap_reclaim",
+            "key_level_reclaim",
+            "ob_reclaim",
+            "pullback_ema20"
+          ],
+          "reason": "session:afternoon_pin_drift"
+        },
+        {
+          "name": "pre_close",
+          "startIST": "14:45",
+          "endIST": "15:30",
+          "suppress": true,
+          "reason": "session:gamma_pin_zone"
+        }
+      ]
+    },
     "vixMicro": {
       "spikePct5m": 3,
       "spikePct30m": 5

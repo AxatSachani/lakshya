@@ -74,6 +74,28 @@ function inMarketHours() {
   const [ch, cm] = rules.marketHours.close.split(':').map(Number);
   return hm >= oh * 60 + om && hm <= ch * 60 + cm;
 }
+// P3.V2.4: SESSION-WINDOW PALETTE.
+// Resolves the CURRENT IST time to a session window and returns the
+// palette overrides that apply. The FIRST matching window wins; unlisted
+// times fall through to defaults (no overrides).
+// Returns null when session config is disabled or no window matches — the
+// caller then uses the base config.
+function _istHM(d) { return d.getHours() * 60 + d.getMinutes(); }
+function _hmToMinutes(hm) {
+  const [h, m] = hm.split(':').map(Number);
+  return h * 60 + m;
+}
+function currentSessionWindow(sessionCfg, istDate = nowIST()) {
+  if (!sessionCfg || sessionCfg.enabled === false) return null;
+  const windows = sessionCfg.windows || [];
+  const nowMin = _istHM(istDate);
+  for (const w of windows) {
+    const start = _hmToMinutes(w.startIST);
+    const end   = _hmToMinutes(w.endIST);
+    if (nowMin >= start && nowMin < end) return w;
+  }
+  return null;
+}
 
 // ---------- indicators ----------
 function ema(values, period) {
@@ -776,6 +798,17 @@ async function main() {
   // bars cache: `${symbol}:${tf}` → bars[]
   const barsCache = new Map();
 
+  // P3.V2.4: resolve session window ONCE per scan tick. Both V1 and V2 emit
+  // paths consult it. Windows are static within a 5-min tick so re-resolving
+  // per-symbol would just add clock skew risk.
+  const _engineV2Early = rules.engineV2 || {};
+  const sessionWindow = currentSessionWindow(_engineV2Early.session);
+  const sessionSuppress = sessionWindow?.suppress === true;
+  const sessionDisabledTriggers = new Set(sessionWindow?.disabledTriggers || []);
+  if (sessionWindow) {
+    log(`[session] window='${sessionWindow.name}' suppress=${sessionSuppress} threshold_override=${sessionWindow.scoreThresholdOverride ?? 'none'} disabled=[${[...sessionDisabledTriggers].join(',') || 'none'}]`);
+  }
+
   for (const symbol of rules.watchlist) {
     session.results[symbol] = {};
     for (const tf of rules.timeframes) {
@@ -828,6 +861,31 @@ async function main() {
 
     // Run all quality filters (demote-only annotations + qualityScore)
     idea = applyQualityFilters(idea, { vix, rs, dailySnap, gap, adx15m, openingRange: or, legVol }, rules);
+
+    // P3.V2.4: Session-window suppression on V1 emit path. Opening auction
+    // (13.6% WR) and pre-close gamma cliff (0% WR) are structural no-trade
+    // windows — regardless of trigger quality.
+    if (sessionSuppress) {
+      const reason = sessionWindow.reason || `session:${sessionWindow.name}`;
+      log(`[scan] suppressed (${reason}): ${symbol} ${idea.trade_type}`);
+      session.suppressedIdeas.push({
+        symbol: idea.symbol, trade_type: idea.trade_type,
+        confidence: idea.confidence,
+        qualityScore: idea.enrichment?.qualityScore ?? null,
+        reason,
+      });
+      if (recordSuppression) {
+        try {
+          recordSuppression({
+            symbol: idea.symbol, trade_type: idea.trade_type, engine: 'v1',
+            reason, spot: idea.spot,
+            max_pain: idea.enrichment?.maxPain?.strike ?? null,
+            detail: { window: sessionWindow.name, confidence: idea.confidence },
+          });
+        } catch {}
+      }
+      continue;
+    }
 
     // P3.V1.3: Pin-zone structural gate — hard skip if spot ≈ Max Pain.
     // Enforced BEFORE dedupe/quality filters because it's an instrument-vs-state
@@ -919,11 +977,15 @@ async function main() {
   // V1 emit above still runs; both engines' ideas are tagged with
   // engine_version so downstream can compare.
   const engineV2 = rules.engineV2 || {};
-  const wlThreshold = engineV2.watchlist?.scoreThreshold ?? 0.35;
+  const wlThresholdBase = engineV2.watchlist?.scoreThreshold ?? 0.35;
   const wlTtl = engineV2.watchlist?.ttlMinutes ?? 30;
   const wlWeights = engineV2.watchlist?.factorWeights || null;
   const trigTypes = engineV2.trigger?.types || {};
   const riskCfg = engineV2.entry?.risk || {};
+
+  // P3.V2.4: overrides come from the sessionWindow resolved earlier at the
+  // top of main() so V1 and V2 see the same window this tick.
+  const wlThreshold = sessionWindow?.scoreThresholdOverride ?? wlThresholdBase;
 
   // Expire any stale watchlist signals up front
   if (expireStaleWatchlist) try { expireStaleWatchlist('ttl'); } catch {}
@@ -1044,7 +1106,25 @@ async function main() {
           }
         }
 
-        if (wl.pin_zone) {
+        // P3.V2.4: session-suppress branch. Outermost gate because it
+        // represents a structural "no-trade window" — nothing about the
+        // pressure/trigger picture matters when the microstructure regime
+        // itself is hostile (opening auction chaos, gamma pin cliff).
+        if (sessionSuppress) {
+          if (recordSuppression && abs >= wlThreshold) {
+            try {
+              recordSuppression({
+                symbol, engine: 'v2', reason: sessionWindow.reason || `session:${sessionWindow.name}`,
+                spot: ctx.maxPainDrift?.spot ?? null,
+                max_pain: ctx.maxPainDrift?.max_pain ?? null,
+                detail: { window: sessionWindow.name, score: wl.score, direction: wl.direction, threshold: wlThreshold },
+              });
+            } catch {}
+          }
+          if (abs >= wlThreshold) {
+            log(`[v2] ${symbol} EMIT SUPPRESSED: ${sessionWindow.reason || sessionWindow.name} (score=${wl.score})`);
+          }
+        } else if (wl.pin_zone) {
           if (recordSuppression) {
             try {
               recordSuppression({
@@ -1086,9 +1166,18 @@ async function main() {
 
             // ── Structural trigger (stage 2) ──
             if (evaluateTriggers && buildIdeaV2 && bars5) {
+              // P3.V2.4: session window may disable specific triggers this
+              // period (e.g. reclaims off during afternoon pin drift). Merge
+              // the base enabled map with the session's denylist.
+              const enabledMap = Object.fromEntries(
+                Object.entries(trigTypes).map(([k, v]) => [
+                  k,
+                  v.enabled !== false && !sessionDisabledTriggers.has(k),
+                ])
+              );
               const trig = evaluateTriggers({
                 symbol, direction: wl.direction, bars5m: bars5, spot,
-                enabled: Object.fromEntries(Object.entries(trigTypes).map(([k, v]) => [k, v.enabled !== false])),
+                enabled: enabledMap,
               });
               if (trig) {
                 log(`[v2] ${symbol} trigger MATCH ${trig.type} @ ${trig.anchor_price}`);
