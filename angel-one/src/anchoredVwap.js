@@ -100,21 +100,21 @@ export function computeAnchoredVwaps(bars, spot) {
   const sessIdx = findSessionOpenIdx(bars, today);
   if (sessIdx >= 0) {
     const s = anchoredVwapSeries(bars, sessIdx);
-    if (s?.last != null) out.session_open = { vwap: +s.last.toFixed(2), above: spot > s.last };
+    if (s?.last != null) out.session_open = { vwap: +s.last.toFixed(2), above: spot > s.last, series: s.series, anchor_idx: sessIdx };
   }
   const priorIdx = findPriorCloseIdx(bars, today);
   if (priorIdx >= 0) {
     const s = anchoredVwapSeries(bars, priorIdx);
-    if (s?.last != null) out.prior_close = { vwap: +s.last.toFixed(2), above: spot > s.last };
+    if (s?.last != null) out.prior_close = { vwap: +s.last.toFixed(2), above: spot > s.last, series: s.series, anchor_idx: priorIdx };
   }
   const { hiIdx, loIdx } = latestSwings(bars, 3);
   if (hiIdx >= 0) {
     const s = anchoredVwapSeries(bars, hiIdx);
-    if (s?.last != null) out.last_swing_hi = { vwap: +s.last.toFixed(2), above: spot > s.last, bar_ts: bars[hiIdx].time };
+    if (s?.last != null) out.last_swing_hi = { vwap: +s.last.toFixed(2), above: spot > s.last, bar_ts: bars[hiIdx].time, series: s.series, anchor_idx: hiIdx };
   }
   if (loIdx >= 0) {
     const s = anchoredVwapSeries(bars, loIdx);
-    if (s?.last != null) out.last_swing_lo = { vwap: +s.last.toFixed(2), above: spot > s.last, bar_ts: bars[loIdx].time };
+    if (s?.last != null) out.last_swing_lo = { vwap: +s.last.toFixed(2), above: spot > s.last, bar_ts: bars[loIdx].time, series: s.series, anchor_idx: loIdx };
   }
   return out;
 }
