@@ -13,7 +13,10 @@ const config = {
       strict: false
     }),
     paths: {
-      base: process.env.NODE_ENV === 'production' ? '/v2' : '/v2'
+      // P3.V1.4: served from the site root. Previously mounted at /v2 while
+      // the legacy static dashboard held /. Legacy dashboard is retired; V2
+      // is the only dashboard.
+      base: ''
     },
     alias: {
       $lib: 'src/lib'

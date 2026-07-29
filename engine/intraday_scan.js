@@ -26,8 +26,12 @@ try {
   process.exit(1);
 }
 let lastIdeaFor, openIdeaExists;
+let getEmitState, recordEmitState, recordSuppression;
 try {
-  ({ saveIdea, saveScan, lastIdeaFor, openIdeaExists } = await import(join(PROJECT_ROOT, 'ui', 'src', 'db.js')));
+  ({
+    saveIdea, saveScan, lastIdeaFor, openIdeaExists,
+    getEmitState, recordEmitState, recordSuppression,
+  } = await import(join(PROJECT_ROOT, 'ui', 'src', 'db.js')));
 } catch (e) {
   process.stderr.write(`[db] persistence disabled (${e.message.split('\n')[0]})\n`);
 }
@@ -36,13 +40,13 @@ try {
 // Phase 1 observers (populate tables): oiFlow / maxPainDrift / tape / basis /
 // FVG / OB. Phase 2 adds: breadth, watchlist scorer, trigger engine, and
 // the buildIdeaV2 pullback-entry builder.
-let scoreOiFlow, recordMpDrift, scoreTape, scoreBasis, scanFvg, scanOrderBlocks,
+let scoreOiFlow, recordMpDrift, recentMpVelocity, scoreTape, scoreBasis, scanFvg, scanOrderBlocks,
     computeBreadth, scoreWatchlist, evaluateTriggers, buildIdeaV2,
     saveWatchlistSignal, markWatchlistConsumed, expireStaleWatchlist,
     saveBreadthSnap;
 try {
   ({ scoreOiFlow } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'oiFlow.js')));
-  ({ recordAndClassify: recordMpDrift } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'maxPainDrift.js')));
+  ({ recordAndClassify: recordMpDrift, recentMpVelocity } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'maxPainDrift.js')));
   ({ scoreTape } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'tape.js')));
   ({ scoreBasis } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'basis.js')));
   ({ scanFvg } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'fvg.js')));
@@ -177,6 +181,21 @@ function adx(bars, period = 14) {
   let adxV = dx.slice(0, period).reduce((a, b) => a + b, 0) / period;
   for (let i = period; i < dx.length; i++) adxV = (adxV * (period - 1) + dx[i]) / period;
   return adxV;
+}
+
+// Wilder ATR-14 — used by the V2 emit gate to size the "price moved enough
+// to justify a new idea" threshold. Bars-agnostic (5m by default at call site).
+function atr14(bars) {
+  const N = 14;
+  if (!bars || bars.length < N + 1) return null;
+  const tr = [];
+  for (let i = 1; i < bars.length; i++) {
+    const c = bars[i], p = bars[i - 1];
+    tr.push(Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close)));
+  }
+  let a = tr.slice(0, N).reduce((s, v) => s + v, 0) / N;
+  for (let i = N; i < tr.length; i++) a = (a * (N - 1) + tr[i]) / N;
+  return a;
 }
 
 // Opening range = high/low of 5m bars within first N minutes after 09:15 IST.
@@ -677,6 +696,29 @@ function applyQualityFilters(idea, ctx, rules) {
 }
 
 // Cooldown / open-idea dedupe. Returns { skip: boolean, reason: string|null }.
+// P3.V1.3: Pin-zone structural gate for V1 emit path.
+// If spot sits within ±0.15% of Max Pain, long options are structurally
+// disadvantaged (no directional magnet edge, theta cliff). Skip emit
+// regardless of trigger quality. Threshold pulled from rules.engineRules.pinZone
+// so it's tunable per-instrument as we learn.
+function pinZoneCheck(idea, rules) {
+  const cfg = rules.engineRules?.pinZone || {};
+  const bandPct = cfg.bandPct ?? 0.0015; // ±0.15% default
+  if (cfg.enabled === false) return { skip: false, reason: null };
+  const spot = idea.spot;
+  const mp = idea.enrichment?.maxPain?.strike;
+  if (!spot || !mp || !isFinite(spot) || !isFinite(mp)) return { skip: false, reason: null };
+  const distPct = Math.abs(mp - spot) / spot;
+  if (distPct < bandPct) {
+    return {
+      skip: true,
+      reason: `pin zone (spot ${spot.toFixed(2)} vs MP ${mp}, dist ${(distPct * 100).toFixed(3)}% < ${(bandPct * 100).toFixed(2)}%)`,
+      distance_pct: distPct,
+    };
+  }
+  return { skip: false, reason: null };
+}
+
 function dedupeCheck(idea, rules) {
   if (!lastIdeaFor || !openIdeaExists) return { skip: false, reason: null };
   const { cooldownMinutes = 15, blockIfOpenSameSymbol = true } = rules.engineRules?.dedupe || {};
@@ -787,6 +829,32 @@ async function main() {
     // Run all quality filters (demote-only annotations + qualityScore)
     idea = applyQualityFilters(idea, { vix, rs, dailySnap, gap, adx15m, openingRange: or, legVol }, rules);
 
+    // P3.V1.3: Pin-zone structural gate — hard skip if spot ≈ Max Pain.
+    // Enforced BEFORE dedupe/quality filters because it's an instrument-vs-state
+    // incompatibility, not a quality judgment.
+    const pinZ = pinZoneCheck(idea, rules);
+    if (pinZ.skip) {
+      log(`[scan] suppressed (pin zone): ${symbol} ${idea.trade_type} → ${pinZ.reason}`);
+      session.suppressedIdeas.push({
+        symbol: idea.symbol,
+        trade_type: idea.trade_type,
+        confidence: idea.confidence,
+        qualityScore: idea.enrichment?.qualityScore ?? null,
+        reason: `pin_zone: ${pinZ.reason}`,
+      });
+      if (recordSuppression) {
+        try {
+          recordSuppression({
+            symbol: idea.symbol, trade_type: idea.trade_type, engine: 'v1',
+            reason: 'pin_zone', spot: idea.spot,
+            max_pain: idea.enrichment?.maxPain?.strike ?? null,
+            detail: { distance_pct: pinZ.distance_pct, confidence: idea.confidence },
+          });
+        } catch {}
+      }
+      continue;
+    }
+
     // Dedupe (the one hard skip even in demote-only mode)
     const dedupe = dedupeCheck(idea, rules);
     if (dedupe.skip) {
@@ -798,6 +866,16 @@ async function main() {
         qualityScore: idea.enrichment?.qualityScore ?? null,
         reason: dedupe.reason,
       });
+      if (recordSuppression) {
+        try {
+          recordSuppression({
+            symbol: idea.symbol, trade_type: idea.trade_type, engine: 'v1',
+            reason: 'dedupe', spot: idea.spot,
+            max_pain: idea.enrichment?.maxPain?.strike ?? null,
+            detail: { reason: dedupe.reason },
+          });
+        } catch {}
+      }
       continue;
     }
 
@@ -818,9 +896,19 @@ async function main() {
     if (recordMpDrift && idea.enrichment?.maxPain?.strike && idea.spot) {
       try {
         const mp = recordMpDrift(symbol, idea.enrichment.maxPain.strike, idea.spot, session.istTime);
+        // P3.V1.2: attach short-term MP drift velocity so the magnet scorer can
+        // reinforce or dampen the raw magnet pull with recent OI-migration.
+        if (recentMpVelocity) {
+          try {
+            const vel = recentMpVelocity(symbol, 30);
+            mp.velocity_pts_per_min = vel.velocity_pts_per_min;
+            mp.velocity_direction = vel.direction;
+            mp.velocity_samples = vel.samples;
+          } catch { /* first scan of session — no history */ }
+        }
         session.v2 = session.v2 || {};
         session.v2[symbol] = { ...(session.v2[symbol] || {}), maxPainDrift: mp };
-        log(`[v2] ${symbol} MP=${mp.max_pain} ΔfromOpen=${mp.delta_from_open} dir=${mp.direction}`);
+        log(`[v2] ${symbol} MP=${mp.max_pain} spot=${mp.spot?.toFixed?.(2)} vel=${mp.velocity_pts_per_min ?? 'n/a'}pts/min`);
       } catch (e) { log(`[v2] mpDrift ${symbol} failed: ${e.message}`); }
     }
   }
@@ -906,10 +994,30 @@ async function main() {
         session.v2[symbol].watchlist = wl;
         const abs = Math.abs(wl.score);
         log(`[v2] ${symbol} watchlist ${wl.direction} score=${wl.score} (thr ${wlThreshold})`);
-        if (abs >= wlThreshold && saveWatchlistSignal) {
+
+        // P3.V1.3: PIN-ZONE STRUCTURAL GATE.
+        // If spot is within ±0.15% of Max Pain, long options are structurally
+        // disadvantaged regardless of directional pressure — theta cliff + no
+        // magnet edge. Skip the entire pipeline (no watchlist signal saved, no
+        // trigger eval, no enrichment). This is a *hard incompatibility*, not
+        // a demote — options-buying and pin-zone don't mix.
+        if (wl.pin_zone) {
+          if (recordSuppression) {
+            try {
+              recordSuppression({
+                symbol, engine: 'v2', reason: 'pin_zone',
+                spot: ctx.maxPainDrift?.spot ?? null,
+                max_pain: ctx.maxPainDrift?.max_pain ?? null,
+                detail: { distance_pct: wl.mp_distance_pct, score: wl.score, direction: wl.direction },
+              });
+            } catch {}
+          }
+          log(`[v2] ${symbol} EMIT SUPPRESSED: pin_zone dist=${(wl.mp_distance_pct * 100).toFixed(3)}%`);
+        } else if (abs >= wlThreshold && saveWatchlistSignal) {
           try {
             const bars5 = barsCache.get(`${symbol}:5m`);
             const spot = bars5?.at(-1)?.close ?? null;
+            const atrPts = atr14(bars5);
             const sigId = saveWatchlistSignal({
               symbol, direction: wl.direction, score: wl.score,
               factors: wl.factors, spot_at_emit: spot, ttl_min: wlTtl,
@@ -925,28 +1033,93 @@ async function main() {
               });
               if (trig) {
                 log(`[v2] ${symbol} trigger MATCH ${trig.type} @ ${trig.anchor_price}`);
-                let v2Idea = buildIdeaV2({
-                  symbol, direction: wl.direction, spot,
-                  watchlistSignal: { id: sigId, ...wl },
-                  trigger: trig, bars5m: bars5, riskCfg,
-                });
-                if (v2Idea && enrichIdea) {
-                  try {
-                    const enriched = await enrichIdea(v2Idea);
-                    // Preserve V2 metadata that enrichIdea's spread might not carry
-                    enriched.engine_version = 'v2';
-                    enriched.entry_context = v2Idea.entry_context;
-                    enriched.watchlist_signal_id = sigId;
-                    if (saveIdea) {
-                      try {
-                        const ideaId = saveIdea(enriched, session.istTime);
-                        if (markWatchlistConsumed) markWatchlistConsumed(sigId, ideaId);
-                        session.v2Ideas = session.v2Ideas || [];
-                        session.v2Ideas.push(enriched);
-                        log(`[v2] EMITTED ${symbol} ${enriched.trade_type} via ${trig.type} (idea=${ideaId})`);
-                      } catch (e) { log(`[v2] save failed: ${e.message}`); }
+
+                // P3.V1.1: PRICE-MOVE DEDUPE GATE.
+                // The trade_type this signal will produce is derivable from the
+                // direction (bullish → CE_buy, bearish → PE_buy). Look up the last
+                // emit for (symbol, trade_type); if spot has not moved at least
+                // 0.5×ATR14 from that emit's spot, re-emit is noise, not a fresh
+                // setup. This replaces clock-based cooldown with a state-transition
+                // model that a real trader uses ("I've already got this level; I
+                // don't re-enter until price migrates to a NEW level or the level
+                // itself invalidates").
+                const candidateTradeType = wl.direction === 'bullish' ? 'CE_buy' : 'PE_buy';
+                let dedupeSkip = null;
+                if (getEmitState) {
+                  const st = getEmitState(symbol, candidateTradeType);
+                  if (st && st.last_emit_spot != null && spot != null) {
+                    // Threshold: 0.5 × ATR of prior emit (fallback: 0.3% of spot
+                    // if ATR unknown — protects against zero-ATR degeneracy).
+                    const priorAtr = st.last_emit_atr14;
+                    const gate = priorAtr != null && priorAtr > 0
+                      ? 0.5 * priorAtr
+                      : 0.003 * spot;
+                    const moved = Math.abs(spot - st.last_emit_spot);
+                    if (moved < gate) {
+                      dedupeSkip = {
+                        reason: 'atr_move_insufficient',
+                        detail: {
+                          last_emit_spot: st.last_emit_spot,
+                          current_spot: spot,
+                          moved_pts: +moved.toFixed(2),
+                          gate_pts: +gate.toFixed(2),
+                          prior_atr14: priorAtr,
+                          prior_idea_id: st.last_idea_id,
+                          last_emit_at: st.last_emit_at,
+                        },
+                      };
                     }
-                  } catch (e) { log(`[v2] enrich failed: ${e.message}`); }
+                  }
+                }
+
+                if (dedupeSkip) {
+                  if (recordSuppression) {
+                    try {
+                      recordSuppression({
+                        symbol, trade_type: candidateTradeType, engine: 'v2',
+                        reason: dedupeSkip.reason, spot,
+                        max_pain: ctx.maxPainDrift?.max_pain ?? null,
+                        detail: dedupeSkip.detail,
+                      });
+                    } catch {}
+                  }
+                  log(`[v2] ${symbol} ${candidateTradeType} EMIT SUPPRESSED: ${dedupeSkip.reason} moved=${dedupeSkip.detail.moved_pts} gate=${dedupeSkip.detail.gate_pts}`);
+                } else {
+                  let v2Idea = buildIdeaV2({
+                    symbol, direction: wl.direction, spot,
+                    watchlistSignal: { id: sigId, ...wl },
+                    trigger: trig, bars5m: bars5, riskCfg,
+                    atr14: atrPts,
+                  });
+                  if (v2Idea && enrichIdea) {
+                    try {
+                      const enriched = await enrichIdea(v2Idea);
+                      // Preserve V2 metadata that enrichIdea's spread might not carry
+                      enriched.engine_version = 'v2';
+                      enriched.entry_context = v2Idea.entry_context;
+                      enriched.watchlist_signal_id = sigId;
+                      if (saveIdea) {
+                        try {
+                          const ideaId = saveIdea(enriched, session.istTime);
+                          if (markWatchlistConsumed) markWatchlistConsumed(sigId, ideaId);
+                          // P3.V1.1: stamp the emit-state ledger AFTER a successful
+                          // save so the next scan's dedupe gate has a reference.
+                          if (recordEmitState) {
+                            try {
+                              recordEmitState({
+                                symbol, trade_type: enriched.trade_type,
+                                spot, atr14: atrPts,
+                                watchlist_id: sigId, idea_id: ideaId,
+                              });
+                            } catch (e) { log(`[v2] emit-state stamp failed: ${e.message}`); }
+                          }
+                          session.v2Ideas = session.v2Ideas || [];
+                          session.v2Ideas.push(enriched);
+                          log(`[v2] EMITTED ${symbol} ${enriched.trade_type} via ${trig.type} (idea=${ideaId})`);
+                        } catch (e) { log(`[v2] save failed: ${e.message}`); }
+                      }
+                    } catch (e) { log(`[v2] enrich failed: ${e.message}`); }
+                  }
                 }
               }
             }

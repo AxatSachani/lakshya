@@ -86,13 +86,62 @@ function scoreVixFactor(vix) {
   if (vix.regime === 'falling') return { value: 0.3, note: `VIX falling — risk-on` };
   return { value: 0, note: null };
 }
-function scoreMpDrift(mp) {
-  if (!mp || mp.direction == null || mp.magnitude == null) return { value: 0, note: null };
-  if (mp.direction === 'flat') return { value: 0, note: null };
-  // Magnitude → strength. 25 pts = 0.3, 100 pts = 0.8, 200 pts = 1.0
-  const scaled = Math.min(1, mp.magnitude / 200);
-  const v = mp.direction === 'up' ? scaled : -scaled;
-  return { value: v, note: `MP drift ${mp.direction} ${mp.delta_from_open} pts` };
+// P3.V1.2: Max Pain acts as a *magnet*, not a directional drift signal. The
+// value that matters for the watchlist is where MP is relative to spot right
+// now — because that's the pull direction options writers will push toward
+// into expiry. Signs:
+//   MP > spot → magnet pulls spot UP → bullish pressure (+ve factor)
+//   MP < spot → magnet pulls spot DOWN → bearish pressure (-ve factor)
+// A drifting MP that reinforces the pull direction adds ~0.2; a drift toward
+// spot signals compression/pin risk (not directional) → returned pin_zone flag.
+function scoreMpMagnet(mp) {
+  if (!mp || mp.max_pain == null || mp.spot == null || !isFinite(mp.spot) || mp.spot <= 0) {
+    return { value: 0, note: null };
+  }
+  const spot = mp.spot;
+  const M = mp.max_pain;
+  const distPct = (M - spot) / spot;               // signed; +ve = MP above spot
+  const absDistPct = Math.abs(distPct);
+
+  // Pin zone: within ±0.15% of MP the magnet has no directional edge and
+  // long-option positioning is structurally disadvantaged (theta cliff). We
+  // return the pin_zone flag so the scanner can hard-gate the emit — no
+  // amount of trigger quality overrides pin-zone incompatibility.
+  if (absDistPct < 0.0015) {
+    return {
+      value: 0,
+      note: `MP pin zone: spot ${spot.toFixed(2)} vs MP ${M} (dist ${(distPct * 100).toFixed(3)}%)`,
+      pin_zone: true,
+      distance_pct: distPct,
+    };
+  }
+
+  // Magnet strength saturates at 0.5% distance → ±0.8. The extra headroom
+  // (±0.2) is reserved for drift-velocity reinforcement.
+  const magnitude = Math.min(1, absDistPct / 0.005) * 0.8;
+  let v = Math.sign(distPct) * magnitude;
+
+  // Drift reinforcement: if MP is drifting in the same direction as the pull
+  // (i.e. MP > spot and drifting further up), the writer positioning is
+  // strengthening the magnet → add 0.2 in the same sign.
+  if (mp.velocity_pts_per_min != null && isFinite(mp.velocity_pts_per_min)) {
+    const drift = mp.velocity_pts_per_min;
+    const driftDir = drift > 0.5 ? 1 : drift < -0.5 ? -1 : 0;
+    const pullDir = Math.sign(distPct);
+    if (driftDir !== 0 && driftDir === pullDir) v += 0.2 * pullDir;
+  }
+  v = Math.max(-1, Math.min(1, v));
+
+  const noteBits = [
+    `MP=${M} spot=${spot.toFixed(2)} dist=${(distPct * 100).toFixed(2)}%`,
+    mp.velocity_pts_per_min != null ? `drift=${mp.velocity_pts_per_min}pts/min` : null,
+  ].filter(Boolean);
+  return {
+    value: +v.toFixed(3),
+    note: noteBits.join(' '),
+    pin_zone: false,
+    distance_pct: distPct,
+  };
 }
 function scoreIvSkewFactor(iv) {
   if (!iv || iv.skew == null) return { value: 0, note: null };
@@ -118,7 +167,7 @@ export function scoreWatchlist(ctx = {}, weights = null) {
     basis:        scoreBasisFactor(ctx.basis),
     breadth:      scoreBreadthFactor(ctx.breadth),
     vix:          scoreVixFactor(ctx.vix),
-    maxPainDrift: scoreMpDrift(ctx.maxPainDrift),
+    maxPainDrift: scoreMpMagnet(ctx.maxPainDrift),
     ivSkew:       scoreIvSkewFactor(ctx.ivMicro),
   };
 
@@ -132,6 +181,11 @@ export function scoreWatchlist(ctx = {}, weights = null) {
   }
   const score = weightTotal > 0 ? +(weighted / weightTotal).toFixed(3) : 0;
   const direction = score >= 0.15 ? 'bullish' : score <= -0.15 ? 'bearish' : 'flat';
+  // P3.V1.3: surface pin-zone up so the scanner can hard-gate the emit before
+  // it wastes a trigger evaluation or a chain build. Also carry mp distance
+  // so the emit-suppression audit has the exact number that killed it.
+  const pin_zone = factors.maxPainDrift?.pin_zone === true;
+  const mp_distance_pct = factors.maxPainDrift?.distance_pct ?? null;
   return {
     score,
     direction,
@@ -139,5 +193,7 @@ export function scoreWatchlist(ctx = {}, weights = null) {
     notes,
     weightsUsed: w,
     weightTotal: +weightTotal.toFixed(2),
+    pin_zone,
+    mp_distance_pct,
   };
 }

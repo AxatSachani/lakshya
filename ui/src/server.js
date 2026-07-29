@@ -1797,14 +1797,18 @@ app.post('/api/ideas/:id/qty', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// v2 SPA — SvelteKit static build. Mounted under /v2; SPA fallback handles
-// client-side routes like /v2/index/nifty so a refresh doesn't 404.
+// P3.V1.4: V2 SPA is the ONLY dashboard. Legacy static dashboard retired —
+// the ui/public/index.html source moved to ui/legacy/ (kept for reference,
+// not served). history.html still ships from ui/legacy/ under the same URL
+// (/history.html) until it's ported into a V2 route; see P3.Future task.
 const V2_DIR = join(__dirname, '..', 'v2', 'build');
+const LEGACY_DIR = join(__dirname, '..', 'legacy');
+
 if (existsSync(V2_DIR)) {
-  // Hashed assets under /_app/immutable/ — cache forever; everything else for 1h.
-  // The SPA shell (index.html) gets no-cache headers from the wildcard handler
-  // below so a fresh build is picked up immediately.
-  app.use('/v2', express.static(V2_DIR, {
+  // Hashed assets under /_app/immutable/ — cache forever; everything else 1h.
+  // The SPA shell (index.html) gets no-cache from the wildcard handler below
+  // so a fresh build is picked up immediately.
+  app.use('/', express.static(V2_DIR, {
     index: false,
     setHeaders: (res, filePath) => {
       if (filePath.includes('/_app/immutable/')) {
@@ -1814,18 +1818,32 @@ if (existsSync(V2_DIR)) {
       }
     },
   }));
-  app.get(/^\/v2(\/.*)?$/, (_req, res) => {
+
+  // Transitional: /history.html (legacy archive view) served from ui/legacy/.
+  // TODO(P3.Future): port to a V2 route and drop this handler.
+  if (existsSync(join(LEGACY_DIR, 'history.html'))) {
+    app.get('/history.html', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(join(LEGACY_DIR, 'history.html'));
+    });
+  }
+
+  // Legacy bookmark redirect: /v2/... → /...
+  app.get(/^\/v2(\/.*)?$/, (req, res) => {
+    const tail = req.params[0] || '/';
+    res.redirect(301, tail);
+  });
+
+  // SPA fallback (must be LAST — after every /api/* handler above).
+  // Match anything that isn't an /api path so client-side routes resolve.
+  app.get(/^\/(?!api\/|history\.html).*$/, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(join(V2_DIR, 'index.html'));
   });
-  console.log('[v2] mounted at /v2');
+  console.log('[ui] SPA served at /');
 } else {
-  console.warn('[v2] build dir missing — run `npm run build` inside ui/v2/');
+  console.warn('[ui] v2 build dir missing — run `npm run build` inside ui/v2/');
 }
-
-// Static (legacy dashboard stays at /)
-app.use(express.static(join(__dirname, '..', 'public')));
-app.get('/', (_req, res) => res.sendFile(join(__dirname, '..', 'public', 'index.html')));
 
 const PORT = process.env.PORT || 3737;
 app.listen(PORT, async () => {

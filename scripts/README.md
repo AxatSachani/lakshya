@@ -46,7 +46,7 @@ First time on this machine:
 ./scripts/status.sh
 
 # 3. Open the dashboard
-open http://localhost:3737/v2
+open http://localhost:3737/
 ```
 
 Daily use after that:
@@ -112,7 +112,7 @@ Backed by:
 6. **Kick the UI agent** with `launchctl kickstart` so it starts immediately
    instead of waiting for the next schedule fire. The other 4 agents are
    cron-driven and will fire on their normal cadence.
-7. **Probe `/v2` for HTTP 200** with up to 5 retries (1 s apart).
+7. **Probe `/` for HTTP 200** with up to 5 retries (1 s apart).
 8. **Open the dashboard** in your default browser unless `--no-open` is set.
 
 ### Flags

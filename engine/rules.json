@@ -83,7 +83,7 @@
   },
   "tradeIdeaRules": {
     "CE_buy": {
-      "description": "Buy Call (CE) — bullish directional intraday",
+      "description": "Buy Call (CE) \u2014 bullish directional intraday",
       "must_have": [
         "1H bias = Bullish",
         "15m bias = Bullish",
@@ -92,16 +92,16 @@
       ],
       "avoid_if": [
         "Within 30 min of major news / RBI / Fed",
-        "VIX (INDIAVIX) spiking > 5% in last 1H — IV expansion will hurt theta-positive plays",
+        "VIX (INDIAVIX) spiking > 5% in last 1H \u2014 IV expansion will hurt theta-positive plays",
         "Index within 0.2% of strong 1D resistance (heavy CE OI)",
-        "Last 30 min of expiry day for the index — theta cliff"
+        "Last 30 min of expiry day for the index \u2014 theta cliff"
       ],
       "strike_preference": "ATM if confidence High; one OTM if confidence Medium",
       "stop_basis": "Last 5m swing low OR EMA21 on 5m, whichever closer",
       "target_basis": "1:2 RR minimum; trail with EMA21 on 5m after 1:1"
     },
     "PE_buy": {
-      "description": "Buy Put (PE) — bearish directional intraday",
+      "description": "Buy Put (PE) \u2014 bearish directional intraday",
       "must_have": [
         "1H bias = Bearish",
         "15m bias = Bearish",
@@ -110,7 +110,7 @@
       ],
       "avoid_if": [
         "Within 30 min of major news / RBI / Fed",
-        "VIX spiking unusually — IV expansion mixed for PE buys, prefer spreads",
+        "VIX spiking unusually \u2014 IV expansion mixed for PE buys, prefer spreads",
         "Index within 0.2% of strong 1D support (heavy PE OI)",
         "Last 30 min of expiry day"
       ],
@@ -129,7 +129,7 @@
       "Check SGX NIFTY / GIFT NIFTY pre-open for gap direction",
       "Check US closing (S&P, Nasdaq) for sentiment carry",
       "Check overnight news (RBI, Fed, geopolitical, earnings of index heavyweights)",
-      "Note expiry day for each index — avoid fresh CE/PE buys after 14:30 on expiry day"
+      "Note expiry day for each index \u2014 avoid fresh CE/PE buys after 14:30 on expiry day"
     ],
     "perTradeChecklist": [
       "Define stop in points BEFORE entry",
@@ -173,6 +173,11 @@
     },
     "dailyBias": {
       "mode": "noConflict"
+    },
+    "pinZone": {
+      "_doc": "P3.V1.3 \u2014 Long-option ideas are structurally disadvantaged inside the \u00b1bandPct band around Max Pain (no directional magnet edge + theta cliff). Hard skip regardless of trigger quality. Applies to V1 emit path. V2 pin-zone gate lives inside the watchlist scorer / scanner and uses the same band.",
+      "enabled": true,
+      "bandPct": 0.0015
     }
   },
   "engineV2": {
@@ -253,9 +258,9 @@
     }
   },
   "limitations": [
-    "MCP cannot read live NSE Option Chain — OI/PCR/Max Pain checks must be done manually or via a separate fetcher (planned)",
-    "MCP cannot read Greeks (Delta/Theta/Vega) — strike selection guidance is heuristic",
-    "MCP cannot read INDIAVIX unless chart is on it — recommend keeping a side tab",
-    "No autotrading — all signals are advisory; user executes via their broker"
+    "MCP cannot read live NSE Option Chain \u2014 OI/PCR/Max Pain checks must be done manually or via a separate fetcher (planned)",
+    "MCP cannot read Greeks (Delta/Theta/Vega) \u2014 strike selection guidance is heuristic",
+    "MCP cannot read INDIAVIX unless chart is on it \u2014 recommend keeping a side tab",
+    "No autotrading \u2014 all signals are advisory; user executes via their broker"
   ]
 }

@@ -247,6 +247,37 @@ db.exec(`
     heavyweight_score REAL                       -- weighted direction of top-5 constituents
   );
   CREATE INDEX IF NOT EXISTS idx_breadth_symbol_ts ON breadth_history(symbol, ts DESC);
+
+  -- P3.V1.1: per-(symbol, trade_type) emit-state ledger for event-based dedupe.
+  -- last_emit_spot + atr14_at_emit lets us gate re-emit on price-move (>= 0.5 ATR)
+  -- rather than clock. Also records the watchlist_signal_id that produced the last
+  -- emit so a signal cannot spawn two ideas even under race conditions.
+  CREATE TABLE IF NOT EXISTS idea_emit_state (
+    symbol             TEXT NOT NULL,
+    trade_type         TEXT NOT NULL,
+    last_emit_at       TEXT NOT NULL,
+    last_emit_spot     REAL NOT NULL,
+    last_emit_atr14    REAL,
+    last_watchlist_id  INTEGER,
+    last_idea_id       INTEGER,
+    PRIMARY KEY (symbol, trade_type)
+  );
+
+  -- P3.V1.1: audit trail — every skip decision, so we can prove suppression rate
+  -- and never wonder later "was that idea skipped or did the scanner die?"
+  CREATE TABLE IF NOT EXISTS emit_suppressions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    symbol        TEXT NOT NULL,
+    trade_type    TEXT,
+    engine        TEXT NOT NULL,      -- 'v1' | 'v2'
+    reason        TEXT NOT NULL,      -- 'pin_zone' | 'atr_move_insufficient' | 'signal_consumed' | 'factor_incoherence' | ...
+    spot          REAL,
+    max_pain      INTEGER,
+    detail_json   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_supp_created ON emit_suppressions(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_supp_sym_reason ON emit_suppressions(symbol, reason);
 `);
 
 // ── D8: retention (idempotent — call on scanner boot or from cron) ──
@@ -387,6 +418,48 @@ export function saveBreadthSnap(row) {
 export function getBreadthHistory(symbol, { sinceHours = 8 } = {}) {
   const cutoff = new Date(Date.now() - sinceHours * 3600 * 1000).toISOString();
   return db.prepare(`SELECT * FROM breadth_history WHERE symbol = ? AND ts >= ? ORDER BY ts`).all(symbol, cutoff);
+}
+
+// ── P3.V1.1: emit-state + suppression audit ────────────────────────────────
+const _getEmitState = db.prepare(
+  `SELECT * FROM idea_emit_state WHERE symbol = ? AND trade_type = ?`
+);
+const _upsertEmitState = db.prepare(`
+  INSERT INTO idea_emit_state (symbol, trade_type, last_emit_at, last_emit_spot, last_emit_atr14, last_watchlist_id, last_idea_id)
+  VALUES (@symbol, @trade_type, @last_emit_at, @last_emit_spot, @last_emit_atr14, @last_watchlist_id, @last_idea_id)
+  ON CONFLICT(symbol, trade_type) DO UPDATE SET
+    last_emit_at      = excluded.last_emit_at,
+    last_emit_spot    = excluded.last_emit_spot,
+    last_emit_atr14   = excluded.last_emit_atr14,
+    last_watchlist_id = excluded.last_watchlist_id,
+    last_idea_id      = excluded.last_idea_id
+`);
+export function getEmitState(symbol, trade_type) {
+  return _getEmitState.get(symbol, trade_type) || null;
+}
+export function recordEmitState({ symbol, trade_type, spot, atr14, watchlist_id = null, idea_id = null }) {
+  _upsertEmitState.run({
+    symbol, trade_type,
+    last_emit_at: new Date().toISOString(),
+    last_emit_spot: spot,
+    last_emit_atr14: atr14 ?? null,
+    last_watchlist_id: watchlist_id,
+    last_idea_id: idea_id,
+  });
+}
+
+const _insertSupp = db.prepare(`
+  INSERT INTO emit_suppressions (symbol, trade_type, engine, reason, spot, max_pain, detail_json)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+`);
+export function recordSuppression({ symbol, trade_type = null, engine, reason, spot = null, max_pain = null, detail = null }) {
+  _insertSupp.run(symbol, trade_type, engine, reason, spot, max_pain, detail ? JSON.stringify(detail) : null);
+}
+export function listSuppressions({ hours = 24, limit = 500 } = {}) {
+  const cutoff = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  return db.prepare(
+    `SELECT * FROM emit_suppressions WHERE created_at >= ? ORDER BY id DESC LIMIT ?`
+  ).all(cutoff, limit).map((r) => ({ ...r, detail: r.detail_json ? safeJSON(r.detail_json) : null }));
 }
 
 const insertIdea = db.prepare(`

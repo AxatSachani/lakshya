@@ -123,9 +123,9 @@ launchctl kickstart "gui/$UID_NUM/com.tradingflow.ui" 2>/dev/null || true
 # ── verify ────────────────────────────────────────────────────────
 step "verifying HTTP 200 on :$PORT"
 for i in 1 2 3 4 5; do
-  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://localhost:$PORT/v2/" || echo "000")
+  code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://localhost:$PORT/" || echo "000")
   if [ "$code" = "200" ]; then
-    green "  /v2 → HTTP 200 ✓"
+    green "  / → HTTP 200 ✓"
     break
   fi
   if [ "$i" = 5 ]; then
@@ -138,7 +138,7 @@ done
 
 echo
 green "▸ trading-flow is up"
-echo "    Dashboard  http://localhost:$PORT/v2"
+echo "    Dashboard  http://localhost:$PORT/"
 echo "    Legacy     http://localhost:$PORT/"
 echo "    History    http://localhost:$PORT/history.html"
 echo
@@ -146,5 +146,5 @@ echo "    Logs       tail -f $PROJECT_ROOT/data/logs/ui.out.log"
 echo "    Stop UI    launchctl bootout gui/$UID_NUM/com.tradingflow.ui"
 
 if [ "$OPEN_BROWSER" = true ]; then
-  command -v open >/dev/null && open "http://localhost:$PORT/v2"
+  command -v open >/dev/null && open "http://localhost:$PORT/"
 fi
