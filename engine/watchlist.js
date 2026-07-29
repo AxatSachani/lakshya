@@ -186,6 +186,59 @@ export function scoreWatchlist(ctx = {}, weights = null) {
   // so the emit-suppression audit has the exact number that killed it.
   const pin_zone = factors.maxPainDrift?.pin_zone === true;
   const mp_distance_pct = factors.maxPainDrift?.distance_pct ?? null;
+
+  // P3.V2.1: FACTOR COHERENCE QUORUM.
+  // A weighted linear sum can produce a "moderate" net score by averaging
+  // strongly-disagreeing factors (e.g. tape bearish -1 + breadth strongly
+  // bullish +0.6 → net still bearish enough to cross threshold). In real
+  // trading, when the underlying voices disagree, the trade is *lower*
+  // probability, not moderate probability — because the market itself has no
+  // consensus. Compute the share of nonzero factors whose sign matches the
+  // aggregate direction. Below `coherence_quorum` = kill emit.
+  //
+  // Rules for coherence:
+  //   - Only nonzero factors vote (a factor at 0 is "no opinion", not "against").
+  //   - The pin-zone flag makes maxPainDrift value=0 but that's a *state* flag;
+  //     it's excluded from the vote (already naturally zero, so no impact).
+  //   - Direction 'flat' → coherence undefined (nothing to be coherent with).
+  //   - < 3 nonzero factors → treat coherence as N/A; don't gate on it
+  //     (not enough votes for the ratio to be meaningful).
+  const sign = direction === 'bullish' ? 1 : direction === 'bearish' ? -1 : 0;
+  const voters = [];              // all nonzero factors
+  const dissenters = [];          // { key, value } — factors against direction
+  const agreeing = [];            // matching factors (names only)
+  let agree_weight = 0;
+  let total_weight_abs = 0;
+  let strongest_dissenter = null; // { key, value } — largest |v| opposing sign
+  for (const [k, r] of Object.entries(factors)) {
+    if (r.value === 0) continue;
+    voters.push({ key: k, value: r.value });
+    if (sign === 0) continue;
+    const factorWeight = w[k] || 0;
+    const absContribution = Math.abs(r.value) * factorWeight;
+    total_weight_abs += absContribution;
+    if (Math.sign(r.value) === sign) {
+      agreeing.push(k);
+      agree_weight += absContribution;
+    } else {
+      dissenters.push({ key: k, value: +r.value.toFixed(3) });
+      if (!strongest_dissenter || Math.abs(r.value) > Math.abs(strongest_dissenter.value)) {
+        strongest_dissenter = { key: k, value: +r.value.toFixed(3) };
+      }
+    }
+  }
+  const total_voters = voters.length;
+  const agreement_count = agreeing.length;
+  // Coherence gate applies only when we actually have a direction and at
+  // least 3 votes — otherwise the ratio is too noisy to gate on.
+  const coherence_applicable = sign !== 0 && total_voters >= 3;
+  const count_ratio = coherence_applicable
+    ? +(agreement_count / total_voters).toFixed(3)
+    : null;
+  const weight_ratio = coherence_applicable && total_weight_abs > 0
+    ? +(agree_weight / total_weight_abs).toFixed(3)
+    : null;
+
   return {
     score,
     direction,
@@ -195,5 +248,15 @@ export function scoreWatchlist(ctx = {}, weights = null) {
     weightTotal: +weightTotal.toFixed(2),
     pin_zone,
     mp_distance_pct,
+    coherence: {
+      applicable: coherence_applicable,
+      count_ratio,               // simple share (2/3 agreeing → 0.667)
+      weight_ratio,              // weight × magnitude share (informational)
+      voters_total: total_voters,
+      agreeing_count: agreement_count,
+      agreeing,
+      dissenters,
+      strongest_dissenter,       // one strong opposing voice = red flag
+    },
   };
 }

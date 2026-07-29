@@ -194,6 +194,13 @@
         "vix": 0.5,
         "maxPainDrift": 0.7,
         "ivSkew": 0.5
+      },
+      "coherence": {
+        "_doc": "P3.V2.1 \u2014 kill emit when factors internally contradict. countRatioMin: fraction of nonzero factors that must share the aggregate direction (below this = suppress). strongDissenterVeto: if any single dissenting factor has |value| >= this, suppress regardless of ratio (one strong opposing voice = red flag).",
+        "enabled": true,
+        "countRatioMin": 0.6,
+        "strongDissenterVeto": 0.5,
+        "minVoters": 3
       }
     },
     "trigger": {

@@ -1001,6 +1001,49 @@ async function main() {
         // magnet edge. Skip the entire pipeline (no watchlist signal saved, no
         // trigger eval, no enrichment). This is a *hard incompatibility*, not
         // a demote — options-buying and pin-zone don't mix.
+        // P3.V2.1: FACTOR COHERENCE QUORUM.
+        // Applied only when the score already crossed the threshold — otherwise
+        // there was no emit to gate anyway. Rules:
+        //   - countRatioMin: below this fraction of factors agreeing, suppress
+        //   - strongDissenterVeto: any single dissenter with |value| >= this,
+        //     suppress regardless of ratio (one strong opposing voice = red flag)
+        //   - minVoters: below this many nonzero factors, coherence is too noisy
+        //     to gate on and we defer to the score threshold
+        const cohCfg = engineV2.watchlist?.coherence || {};
+        const cohEnabled = cohCfg.enabled !== false;
+        const ratioMin = cohCfg.countRatioMin ?? 0.6;
+        const dissenterVeto = cohCfg.strongDissenterVeto ?? 0.5;
+        const minVoters = cohCfg.minVoters ?? 3;
+        let incoherence = null;
+        if (cohEnabled && abs >= wlThreshold && wl.coherence?.applicable
+            && wl.coherence.voters_total >= minVoters) {
+          if (wl.coherence.count_ratio < ratioMin) {
+            incoherence = {
+              reason: 'factor_incoherence:ratio',
+              detail: {
+                count_ratio: wl.coherence.count_ratio,
+                min: ratioMin,
+                agreeing: wl.coherence.agreeing,
+                dissenters: wl.coherence.dissenters,
+                score: wl.score,
+                direction: wl.direction,
+              },
+            };
+          } else if (wl.coherence.strongest_dissenter
+                     && Math.abs(wl.coherence.strongest_dissenter.value) >= dissenterVeto) {
+            incoherence = {
+              reason: 'factor_incoherence:strong_dissenter',
+              detail: {
+                dissenter: wl.coherence.strongest_dissenter,
+                veto: dissenterVeto,
+                count_ratio: wl.coherence.count_ratio,
+                score: wl.score,
+                direction: wl.direction,
+              },
+            };
+          }
+        }
+
         if (wl.pin_zone) {
           if (recordSuppression) {
             try {
@@ -1013,6 +1056,22 @@ async function main() {
             } catch {}
           }
           log(`[v2] ${symbol} EMIT SUPPRESSED: pin_zone dist=${(wl.mp_distance_pct * 100).toFixed(3)}%`);
+        } else if (incoherence) {
+          if (recordSuppression) {
+            try {
+              recordSuppression({
+                symbol, engine: 'v2', reason: incoherence.reason,
+                spot: ctx.maxPainDrift?.spot ?? null,
+                max_pain: ctx.maxPainDrift?.max_pain ?? null,
+                detail: incoherence.detail,
+              });
+            } catch {}
+          }
+          const d = incoherence.detail;
+          const line = incoherence.reason === 'factor_incoherence:strong_dissenter'
+            ? `strong_dissenter ${d.dissenter.key}=${d.dissenter.value} (veto ${dissenterVeto})`
+            : `ratio=${d.count_ratio} (< ${d.min}) dissenters=${d.dissenters.map(x=>x.key).join(',')}`;
+          log(`[v2] ${symbol} EMIT SUPPRESSED: ${incoherence.reason} ${line}`);
         } else if (abs >= wlThreshold && saveWatchlistSignal) {
           try {
             const bars5 = barsCache.get(`${symbol}:5m`);
