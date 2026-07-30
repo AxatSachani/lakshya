@@ -38,6 +38,7 @@ import {
   getFvgZoneById, getOrderBlockById, markThesisInvalidated,
   slCauseSummary,
   recentOiFlow, markOiFlipNotified,
+  getOpeningOiMap,
 } from './db.js';
 import { runAutoLabel } from './auto_label.js';
 import { buildArchiveRouter } from './archive_api.js';
@@ -77,6 +78,30 @@ let lastTickTs = 0;
 // Token meta for option strikes: { token -> { underlying, strike, optionType } }
 const optionTokenMeta = {};
 const lastOptionTickByToken = {};
+
+// Phase 5 — real-time chain infrastructure.
+// _openingOiCache: keyed by `${underlying}-${expiry}`, holds the day's opening
+//   OI map (loaded lazily from oi_snapshot table, refreshed daily). Used to
+//   compute oiChange for each WS tick without a DB round-trip.
+// _optionTickLastEmit: per-token last SSE emit timestamp for throttling.
+const _openingOiCache = new Map();          // key → Map(`${strike}-${side}` → opening_oi)
+const _openingOiCacheDay = new Map();        // key → trade_date; invalidates cache on day roll
+const _optionTickLastEmit = new Map();      // token → ms since epoch
+function _istDate() { return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10); }
+function _openingOiFor(underlying, expiry, strike, optionType) {
+  if (!underlying || !expiry || !strike || !optionType) return null;
+  const today = _istDate();
+  const cacheKey = `${underlying}-${expiry}`;
+  if (_openingOiCacheDay.get(cacheKey) !== today) {
+    // First lookup of the day for this leg group — load from snapshot.
+    try { _openingOiCache.set(cacheKey, getOpeningOiMap(underlying, today, expiry)); }
+    catch { _openingOiCache.set(cacheKey, new Map()); }
+    _openingOiCacheDay.set(cacheKey, today);
+  }
+  const legKey = `${strike}-${optionType}`;
+  const opening = _openingOiCache.get(cacheKey)?.get(legKey);
+  return opening == null ? null : opening;
+}
 
 async function bootWS() {
   const { ws, instruments, client, chain } = await angelLoaded();
@@ -157,8 +182,22 @@ async function bootWS() {
         if (t.oi != null) data.oi = t.oi;
         const prev = lastOptionTickByToken[String(t.token)];
         if (prev && data.oi == null) data.oi = prev.oi;
+        // Phase 5 — real-time chain: enrich the tick with oiChange = current
+        // OI − opening OI (from the day's snapshot). This is what the browser
+        // needs to update the OI Change column live without polling /api/chain.
+        if (data.oi != null) {
+          const opening = _openingOiFor(optMeta.underlying, optMeta.expiry, optMeta.strike, optMeta.optionType);
+          if (opening != null) data.oiChange = data.oi - opening;
+        }
         lastOptionTickByToken[String(t.token)] = data;
-        tickBus.emit('option_tick', data);
+        // Throttle per token to 1 emit/sec — WS ticks can burst 5-10×/sec on
+        // active strikes; browser doesn't need that granularity for a table.
+        const now = Date.now();
+        const lastEmit = _optionTickLastEmit.get(t.token) || 0;
+        if (now - lastEmit >= 1000) {
+          _optionTickLastEmit.set(t.token, now);
+          tickBus.emit('option_tick', data);
+        }
       } else {
         // unknown token — log occasionally for debugging
         if (Math.random() < 0.01) console.warn('[ws] unknown token', t.token);

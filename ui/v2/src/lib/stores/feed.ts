@@ -6,7 +6,9 @@ import type { SpotMap, SpotTick, Idea } from '$lib/api/types';
 
 type Status = 'idle' | 'connecting' | 'open' | 'closed' | 'error';
 
-interface OptionTick {
+// Phase 5 — real-time chain: option_tick payload now includes oiChange so
+// the OptionChainTable can render the OI Change column live without polling.
+export interface OptionTick {
   underlying: string;
   expiry: string;
   strike: number;
@@ -14,6 +16,7 @@ interface OptionTick {
   symbol: string;
   ltp?: number;
   oi?: number;
+  oiChange?: number;
   ts: number;
   token?: string | number;
 }

@@ -4,6 +4,7 @@
   import { market } from '$lib/api/market';
   import { fmtNum, fmtCompact, fmtPct } from '$lib/format';
   import { visibleInterval } from '$lib/stores/pageVisible';
+  import { optionTicks, type OptionTick } from '$lib/stores/feed';
   import type { ChainResp } from '$lib/api/types';
 
   let { underlying }: { underlying: string } = $props();
@@ -21,14 +22,32 @@
     }
   }
 
-  // 2026-07-30: 25s → 5s. Server caches for 8s and coalesces concurrent
-  // builds, so most polls hit the in-memory cache (~15ms). Feels real-time
-  // while adding no Angel load beyond the cache-refresh cadence.
-  // visibleInterval pauses polling when the tab is hidden — no wasted
-  // fetches for a chain the user isn't looking at.
-  onMount(() => { load(); stopPoll = visibleInterval(load, 5_000); });
+  // Phase 5 — real-time chain: initial payload from /api/chain (has full
+  // rows + greeks + analytics). After mount, the option_tick SSE stream
+  // patches ltp/oi/oiChange live. Polling drops to 30s and only serves as
+  // a fallback for analytics refresh (max pain, PCR, IV regime — those
+  // recompute across all strikes and can lag 30s without user impact).
+  onMount(() => { load(); stopPoll = visibleInterval(load, 30_000); });
   onDestroy(() => { stopPoll?.(); });
   $effect(() => { void underlying; load(); });
+
+  // Live WS-driven patch: on every option_tick that matches (underlying,
+  // expiry, strike, side) in the currently-loaded chain, update the leg
+  // in place. Svelte's $state proxy makes the row mutation reactive.
+  $effect(() => {
+    const ticks = $optionTicks;
+    if (!data) return;
+    for (const t of Object.values(ticks) as OptionTick[]) {
+      if (t.underlying !== underlying) continue;
+      if (data.expiry && t.expiry && t.expiry !== data.expiry) continue;
+      const row = data.rows.find((r) => r.strike === t.strike);
+      const leg = row && (t.optionType === 'CE' ? row.CE : row.PE);
+      if (!leg) continue;
+      if (t.ltp != null) leg.ltp = t.ltp;
+      if (t.oi != null) leg.oi = t.oi;
+      if (t.oiChange != null) leg.oiChange = t.oiChange;
+    }
+  });
 
   // Window the rows around ATM ±10 strikes for readability.
   let windowed = $derived.by(() => {
