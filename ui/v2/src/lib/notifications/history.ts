@@ -160,7 +160,7 @@ export const unreadCount = derived(notificationHistory, ($h) =>
 
 export const kindCounts = derived(notificationHistory, ($h) => {
   const c: Record<NotificationKind | 'all' | 'dismissed', number> = {
-    all: 0, idea: 0, idea_timestop: 0, idea_trail_break: 0, idea_partial_book: 0, idea_thesis_invalidated: 0, system: 0, dismissed: 0,
+    all: 0, idea: 0, idea_timestop: 0, idea_trail_break: 0, idea_partial_book: 0, idea_thesis_invalidated: 0, idea_oi_flip: 0, system: 0, dismissed: 0,
   };
   for (const n of $h) {
     if (n.dismissed) c.dismissed++;

@@ -4,9 +4,9 @@
 import { get } from 'svelte/store';
 import {
   onIdeaCreated, onIdeaTimestop, onIdeaTrailBreak, onIdeaPartialBook,
-  onIdeaThesisInvalidated,
+  onIdeaThesisInvalidated, onIdeaOiFlip,
   type IdeaTimestopEvent, type IdeaTrailBreakEvent, type IdeaPartialBookEvent,
-  type IdeaThesisInvalidatedEvent,
+  type IdeaThesisInvalidatedEvent, type IdeaOiFlipEvent,
 } from '$lib/stores/feed';
 import { notificationPrefs, shouldSilence, type Priority } from './prefs';
 import { playAlert } from './sound';
@@ -283,6 +283,52 @@ function onThesisInvalidated(ev: IdeaThesisInvalidatedEvent) {
   }
 }
 
+// P4A: OI-flip — informational alert that the option-writer positioning has
+// reloaded against the trade for two consecutive scans. Alert-only; user
+// decides whether to exit. Priority 'high' (not 'critical'): OI reversals
+// can be transient, so we don't want to jolt the user like a trail-break.
+function onOiFlip(ev: IdeaOiFlipEvent) {
+  const ce = ev.trade_type === 'CE_buy';
+  const sym = shortSym(ev.symbol);
+  const sideLabel = ce ? 'CE' : 'PE';
+  const scoreStr = ev.oi_score != null ? ev.oi_score.toFixed(2) : 'n/a';
+  const title = `${sym} ${sideLabel} ${ev.strike ?? ''} · OI flipped`;
+  const topReason = ev.reasons?.[0] ?? `OI now ${ev.oi_direction} (score ${scoreStr})`;
+  const body = `Wanted ${ev.trade_side_wanted} · OI is ${ev.oi_direction} for ${ev.samples} scans. ${topReason}`;
+  const actions = [
+    { label: 'Mark exited', status: 'followed', reason: 'oi_flip' },
+    { label: 'Hold', status: 'followed', reason: 'manual' },
+  ];
+
+  const prefs = get(notificationPrefs);
+  const silenced = shouldSilence(prefs, 'idea_oi_flip');
+
+  void addNotification({
+    kind: 'idea_oi_flip', priority: 'high', title, body,
+    href: ideaHrefById(ev), idea_id: ev.id, symbol: sym, strike: ev.strike ?? undefined,
+    trade_type: ev.trade_type, leg_symbol: ev.leg_symbol,
+    actions,
+    context: { oi_direction: ev.oi_direction, oi_score: ev.oi_score, reasons: ev.reasons, samples: ev.samples },
+    toast_shown: !silenced, sound_played: !silenced && prefs.sound,
+    desktop_shown: !silenced && prefs.desktop,
+  });
+
+  if (silenced) return;
+
+  pushToast({
+    kind: 'idea_oi_flip', title, body, href: ideaHrefById(ev), ce, ttlMs: 20000,
+    ideaId: ev.id, actions,
+  });
+  bumpTitleBadge();
+  if (prefs.sound) { try { playAlert(ce ? 'bear' : 'bull', 'high'); } catch { /* */ } }
+  if (prefs.desktop) {
+    showDesktop({
+      title: `OI flipped — ${title}`, body, tag: `oiflip-${ev.id}`,
+      onClick: () => { const h = ideaHrefById(ev); if (h) window.location.href = h; },
+    });
+  }
+}
+
 export function startIdeaAlerts() {
   if (started) return;
   started = true;
@@ -292,6 +338,7 @@ export function startIdeaAlerts() {
   stops.push(onIdeaTrailBreak(onTrailBreak));
   stops.push(onIdeaPartialBook(onPartialBook));
   stops.push(onIdeaThesisInvalidated(onThesisInvalidated));
+  stops.push(onIdeaOiFlip(onOiFlip));
 }
 
 export function stopIdeaAlerts() {

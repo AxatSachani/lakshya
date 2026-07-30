@@ -334,7 +334,8 @@
             ['idea_timestop','Time stops','⏱','20-min elapsed with no progress'],
             ['idea_trail_break','Trail breaks','📉','5m EMA21 crossed against direction'],
             ['idea_partial_book','Partial books','💰','+20% MFE reached — consider booking'],
-            ['idea_thesis_invalidated','Thesis invalidated','⚠','entry FVG/OB flipped to filled/broken — trade auto-dismissed']
+            ['idea_thesis_invalidated','Thesis invalidated','⚠','entry FVG/OB flipped to filled/broken — trade auto-dismissed'],
+            ['idea_oi_flip','OI flipped','↔','OI reloading against trade direction for 2 consecutive scans — consider exit']
           ] as [k, label, icon, hint]}
             {@const muted = $notificationPrefs.typeMute[k as keyof typeof $notificationPrefs.typeMute]}
             {@const notify = !muted}

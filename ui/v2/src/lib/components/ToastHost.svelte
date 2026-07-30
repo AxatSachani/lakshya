@@ -13,6 +13,7 @@
     if (k === 'idea_trail_break') return 'Trail break';
     if (k === 'idea_partial_book') return 'Partial book · +20% peak';
     if (k === 'idea_thesis_invalidated') return 'Thesis dead · auto-dismissed';
+    if (k === 'idea_oi_flip') return 'OI flipped against trade';
     return 'New idea';
   }
   // V3: inline toast action — closes the idea with a reason tag so we can
@@ -39,6 +40,7 @@
     if (t.kind === 'idea') return t.ce ? 'border-accent-bull/45' : 'border-accent-bear/45';
     if (t.kind === 'idea_partial_book') return 'border-accent-bull/55';
     if (t.kind === 'idea_thesis_invalidated') return 'border-accent-bear/55';
+    if (t.kind === 'idea_oi_flip') return 'border-accent-warn/55';
     return 'border-accent-warn/55';
   }
   function dotClass(t: { kind: string; ce?: boolean }) {

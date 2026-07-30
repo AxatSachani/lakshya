@@ -37,6 +37,7 @@ import {
   getMaxPainHistory, getBreadthHistory, listActiveWatchlist,
   getFvgZoneById, getOrderBlockById, markThesisInvalidated,
   slCauseSummary,
+  recentOiFlow, markOiFlipNotified,
 } from './db.js';
 import { runAutoLabel } from './auto_label.js';
 import { buildArchiveRouter } from './archive_api.js';
@@ -438,6 +439,40 @@ async function _runOpenIdeaChecks() {
       }
     }
 
+    // ---- P4A: OI-FLIP EXIT (V2 ideas only) ----
+    // While a trade is held, OI reloading against the trade's direction is a
+    // structural warning: writers are positioning against continuation.
+    // Requires TWO consecutive scans on the wrong side to fire (dampens
+    // noise from a single reversal-then-recovery scan).
+    // Alert-only (not auto-dismiss) — OI is softer than an FVG-fill so the
+    // user retains judgment. Matches trail_break UX.
+    if (!idea.oi_flip_notified_at && (idea.engine_version === 'v2' || r.engine_version === 'v2')) {
+      try {
+        const wantDir = idea.trade_type === 'CE_buy' ? 'bullish' : 'bearish';
+        const oppDir  = idea.trade_type === 'CE_buy' ? 'bearish' : 'bullish';
+        const rows = recentOiFlow(idea.symbol, 2);
+        // Only fire once we have 2 samples both post-emit; those are needed
+        // for the "two consecutive" gate.
+        const postEmit = rows.filter((x) => x.ts > idea.created_at);
+        if (postEmit.length >= 2
+            && postEmit[0].direction === oppDir
+            && postEmit[1].direction === oppDir) {
+          markOiFlipNotified(idea.id);
+          const payload = {
+            id: idea.id, symbol: idea.symbol, trade_type: idea.trade_type,
+            strike: idea.strike, leg_symbol: idea.leg_symbol,
+            trade_side_wanted: wantDir,
+            oi_direction: oppDir,
+            oi_score: postEmit[0].score,
+            reasons: (postEmit[0].reasons || []).slice(0, 3),
+            samples: postEmit.length,
+          };
+          tickBus.emit('idea_oi_flip', payload);
+          if (typeof _maybeSendTgAlert === 'function') _maybeSendTgAlert(idea, 'oi_flip', payload);
+        }
+      } catch (e) { console.warn('[v2] oi-flip check failed:', e.message); }
+    }
+
     // ---- Partial book at +20% MFE (V3 — calibration learnings) ----
     // 70% of trades peak in first 15 min; avg 90 min from peak to SL. This
     // alert catches the peak before it decays back into stop-out territory.
@@ -626,6 +661,7 @@ app.get('/api/stream', (req, res) => {
   const onTrailBreak = (data) => res.write(`event: idea_trail_break\ndata: ${JSON.stringify(data)}\n\n`);
   const onPartialBook = (data) => res.write(`event: idea_partial_book\ndata: ${JSON.stringify(data)}\n\n`);
   const onThesisInvalidated = (data) => res.write(`event: idea_thesis_invalidated\ndata: ${JSON.stringify(data)}\n\n`);
+  const onOiFlip = (data) => res.write(`event: idea_oi_flip\ndata: ${JSON.stringify(data)}\n\n`);
   tickBus.on('tick', onTick);
   tickBus.on('option_tick', onOptionTick);
   tickBus.on('idea_created', onIdea);
@@ -633,6 +669,7 @@ app.get('/api/stream', (req, res) => {
   tickBus.on('idea_trail_break', onTrailBreak);
   tickBus.on('idea_partial_book', onPartialBook);
   tickBus.on('idea_thesis_invalidated', onThesisInvalidated);
+  tickBus.on('idea_oi_flip', onOiFlip);
   const keepalive = setInterval(() => { try { res.write(`: ka\n\n`); } catch {} }, 20000);
 
   _ideaSubscribers++;
@@ -647,6 +684,7 @@ app.get('/api/stream', (req, res) => {
     tickBus.off('idea_trail_break', onTrailBreak);
     tickBus.off('idea_partial_book', onPartialBook);
     tickBus.off('idea_thesis_invalidated', onThesisInvalidated);
+    tickBus.off('idea_oi_flip', onOiFlip);
     clearInterval(keepalive);
     _ideaSubscribers = Math.max(0, _ideaSubscribers - 1);
     // Only stop the OPEN watcher (time/trail/partial) when all SSE clients

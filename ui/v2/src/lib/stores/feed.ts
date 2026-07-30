@@ -64,14 +64,28 @@ export interface IdeaThesisInvalidatedEvent {
     direction: string; status: string;
   };
 }
+// P4A: emitted when OI direction has flipped against a held trade for two
+// consecutive scans. Alert-only (server does NOT auto-dismiss — OI is a
+// softer signal than a structural zone flip).
+export interface IdeaOiFlipEvent {
+  id: number; symbol: string; trade_type: string;
+  strike: number; leg_symbol: string;
+  trade_side_wanted: 'bullish' | 'bearish';
+  oi_direction: 'bullish' | 'bearish';   // opposite of trade_side_wanted by construction
+  oi_score: number | null;
+  reasons: string[];
+  samples: number;
+}
 type TimestopListener  = (e: IdeaTimestopEvent) => void;
 type TrailBreakListener = (e: IdeaTrailBreakEvent) => void;
 type PartialBookListener = (e: IdeaPartialBookEvent) => void;
 type ThesisInvalidatedListener = (e: IdeaThesisInvalidatedEvent) => void;
+type OiFlipListener = (e: IdeaOiFlipEvent) => void;
 const _timestopListeners  = new Set<TimestopListener>();
 const _trailBreakListeners = new Set<TrailBreakListener>();
 const _partialBookListeners = new Set<PartialBookListener>();
 const _thesisInvalidatedListeners = new Set<ThesisInvalidatedListener>();
+const _oiFlipListeners = new Set<OiFlipListener>();
 export function onIdeaTimestop(fn: TimestopListener): () => void {
   _timestopListeners.add(fn);
   return () => _timestopListeners.delete(fn);
@@ -87,6 +101,10 @@ export function onIdeaPartialBook(fn: PartialBookListener): () => void {
 export function onIdeaThesisInvalidated(fn: ThesisInvalidatedListener): () => void {
   _thesisInvalidatedListeners.add(fn);
   return () => _thesisInvalidatedListeners.delete(fn);
+}
+export function onIdeaOiFlip(fn: OiFlipListener): () => void {
+  _oiFlipListeners.add(fn);
+  return () => _oiFlipListeners.delete(fn);
 }
 
 let es: EventSource | null = null;
@@ -178,6 +196,16 @@ function _connect() {
       const ev = JSON.parse(e.data) as IdeaThesisInvalidatedEvent;
       _lastEventAt.set(Date.now());
       for (const fn of _thesisInvalidatedListeners) {
+        try { fn(ev); } catch { /* listener errors must not poison others */ }
+      }
+    } catch { /* ignore */ }
+  });
+
+  es.addEventListener('idea_oi_flip', (e: MessageEvent) => {
+    try {
+      const ev = JSON.parse(e.data) as IdeaOiFlipEvent;
+      _lastEventAt.set(Date.now());
+      for (const fn of _oiFlipListeners) {
         try { fn(ev); } catch { /* listener errors must not poison others */ }
       }
     } catch { /* ignore */ }

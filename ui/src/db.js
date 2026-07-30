@@ -156,6 +156,9 @@ _ensureCol('entry_context_json',    'TEXT');   // { level|fvg|ob that triggered 
 // Server auto-dismisses on this stamp so a fired-once check doesn't re-fire.
 _ensureCol('thesis_invalidated_at', 'TEXT');
 _ensureCol('thesis_invalidated_reason', 'TEXT');
+// P4A: OI-flip exit watcher stamp — once-only fire per idea, mirrors the
+// pattern used by timestop / trail_break / partial_book / thesis_invalidated.
+_ensureCol('oi_flip_notified_at', 'TEXT');
 // P3.Future.2: SL cause-of-death category. Populated by the auto-labeler
 // only when auto_label_status = 'hit_sl'. Values:
 //   noise_stop                — SL too tight (MFE<3%, MAE hit within 5 bars)
@@ -291,6 +294,23 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_supp_created ON emit_suppressions(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_supp_sym_reason ON emit_suppressions(symbol, reason);
+
+  -- P4A: OI flow snapshot history. One row per scan × symbol. Watcher reads
+  -- the last 2-3 rows to detect a directional flip that would exit an open
+  -- trade. Kept ~30d rolling by pruneAnticipationHistory (small: 3 symbols ×
+  -- 78 scans/day = 234 rows/day).
+  CREATE TABLE IF NOT EXISTS oi_flow_history (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol     TEXT NOT NULL,
+    ts         TEXT NOT NULL,
+    score      REAL,
+    direction  TEXT,          -- 'bullish' | 'bearish' | 'neutral'
+    atm        INTEGER,
+    spot       REAL,
+    considered_strikes INTEGER,
+    reasons_json TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_oif_symbol_ts ON oi_flow_history(symbol, ts DESC);
 `);
 
 // ── D8: retention (idempotent — call on scanner boot or from cron) ──
@@ -298,7 +318,7 @@ db.exec(`
 // so the DB stays small. Kept public so a nightly agent can invoke it.
 export function pruneAnticipationHistory(days = 30) {
   const cutoff = new Date(Date.now() - days * 86400 * 1000).toISOString();
-  const tables = ['max_pain_history', 'breadth_history', 'watchlist_signals'];
+  const tables = ['max_pain_history', 'breadth_history', 'watchlist_signals', 'oi_flow_history'];
   for (const t of tables) {
     try { db.prepare(`DELETE FROM ${t} WHERE created_at < ? OR ts < ?`).run(cutoff, cutoff); }
     catch { /* one of the two cols will always miss — SQLite raises; ignore */ }
@@ -431,6 +451,33 @@ export function saveBreadthSnap(row) {
 export function getBreadthHistory(symbol, { sinceHours = 8 } = {}) {
   const cutoff = new Date(Date.now() - sinceHours * 3600 * 1000).toISOString();
   return db.prepare(`SELECT * FROM breadth_history WHERE symbol = ? AND ts >= ? ORDER BY ts`).all(symbol, cutoff);
+}
+
+// P4A: OI flow history + flip-watcher helpers.
+const _insertOif = db.prepare(`
+  INSERT INTO oi_flow_history (symbol, ts, score, direction, atm, spot, considered_strikes, reasons_json)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`);
+export function saveOiFlowSnap(row) {
+  _insertOif.run(
+    row.symbol,
+    row.ts,
+    row.score ?? null,
+    row.direction ?? null,
+    row.atm ?? null,
+    row.spot ?? null,
+    row.considered_strikes ?? row.factors?.considered_strikes ?? null,
+    row.reasons ? JSON.stringify(row.reasons.slice(0, 8)) : null
+  );
+}
+// Watcher-facing accessor: the last N snapshots ordered newest-first.
+export function recentOiFlow(symbol, limit = 3) {
+  return db.prepare(
+    `SELECT * FROM oi_flow_history WHERE symbol = ? ORDER BY ts DESC LIMIT ?`
+  ).all(symbol, limit).map((r) => ({ ...r, reasons: r.reasons_json ? safeJSON(r.reasons_json) : [] }));
+}
+export function markOiFlipNotified(id) {
+  db.prepare(`UPDATE ideas SET oi_flip_notified_at = ? WHERE id = ?`).run(new Date().toISOString(), id);
 }
 
 // ── P3.V1.1: emit-state + suppression audit ────────────────────────────────
@@ -597,7 +644,7 @@ export function listOpenIdeasForWatcher() {
   return db.prepare(
     `SELECT id, created_at, symbol, trade_type, spot, stop, target_1, target_2,
             risk_points, leg_symbol, premium_at_emit,
-            timestop_notified_at, trail_notified_at,
+            timestop_notified_at, trail_notified_at, oi_flip_notified_at,
             engine_version, entry_context_json, thesis_invalidated_at
      FROM ideas WHERE status = 'open' ORDER BY id`
   ).all();

@@ -43,7 +43,7 @@ try {
 let scoreOiFlow, recordMpDrift, recentMpVelocity, scoreTape, scoreBasis, scanFvg, scanOrderBlocks,
     computeBreadth, scoreWatchlist, evaluateTriggers, buildIdeaV2,
     saveWatchlistSignal, markWatchlistConsumed, expireStaleWatchlist,
-    saveBreadthSnap;
+    saveBreadthSnap, saveOiFlowSnap;
 try {
   ({ scoreOiFlow } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'oiFlow.js')));
   ({ recordAndClassify: recordMpDrift, recentMpVelocity } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'maxPainDrift.js')));
@@ -55,7 +55,7 @@ try {
   ({ scoreWatchlist } = await import(join(__dirname, 'watchlist.js')));
   ({ evaluateTriggers } = await import(join(__dirname, 'triggers.js')));
   ({ buildIdeaV2 } = await import(join(__dirname, 'buildIdeaV2.js')));
-  ({ saveWatchlistSignal, markWatchlistConsumed, expireStaleWatchlist, saveBreadthSnap }
+  ({ saveWatchlistSignal, markWatchlistConsumed, expireStaleWatchlist, saveBreadthSnap, saveOiFlowSnap }
     = await import(join(PROJECT_ROOT, 'ui', 'src', 'db.js')));
 } catch (e) {
   process.stderr.write(`[v2] modules failed to load (${e.message.split('\n')[0]}) — anticipation-engine data will not populate\n`);
@@ -950,6 +950,23 @@ async function main() {
       session.v2 = session.v2 || {};
       session.v2[symbol] = { ...(session.v2[symbol] || {}), oiFlow: idea.enrichment.oiFlow };
       log(`[v2] ${symbol} oiFlow=${idea.enrichment.oiFlow.direction} score=${idea.enrichment.oiFlow.score}`);
+      // P4A: persist per-scan oiFlow snapshot so the OI-flip watcher can
+      // detect a direction reversal on open trades without re-building the
+      // chain (which is expensive) each 30s watcher tick.
+      if (saveOiFlowSnap) {
+        try {
+          saveOiFlowSnap({
+            symbol,
+            ts: session.istTime,
+            score: idea.enrichment.oiFlow.score,
+            direction: idea.enrichment.oiFlow.direction,
+            atm: idea.enrichment.oiFlow.atm,
+            spot: idea.enrichment.oiFlow.spot,
+            considered_strikes: idea.enrichment.oiFlow.factors?.considered_strikes,
+            reasons: idea.enrichment.oiFlow.reasons,
+          });
+        } catch (e) { log(`[v2] oiFlow persist ${symbol} failed: ${e.message}`); }
+      }
     }
     if (recordMpDrift && idea.enrichment?.maxPain?.strike && idea.spot) {
       try {

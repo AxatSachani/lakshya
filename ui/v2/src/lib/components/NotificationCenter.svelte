@@ -69,6 +69,7 @@
       case 'idea_trail_break': return '📉';
       case 'idea_partial_book': return '💰';
       case 'idea_thesis_invalidated': return '⚠';
+      case 'idea_oi_flip': return '↔';
       case 'system': return '⚙';
     }
   }
@@ -79,6 +80,7 @@
       case 'idea_trail_break': return 'Trail Break';
       case 'idea_partial_book': return 'Partial Book';
       case 'idea_thesis_invalidated': return 'Thesis Dead';
+      case 'idea_oi_flip': return 'OI Flip';
       case 'system': return 'System';
     }
   }
@@ -224,6 +226,7 @@
         ['idea_trail_break','Trail',$kindCounts.idea_trail_break],
         ['idea_partial_book','Book',$kindCounts.idea_partial_book],
         ['idea_thesis_invalidated','Thesis',$kindCounts.idea_thesis_invalidated],
+        ['idea_oi_flip','OI',$kindCounts.idea_oi_flip],
         ['dismissed','Dismissed',$kindCounts.dismissed]
       ] as [k, label, count]}
         <button
