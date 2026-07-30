@@ -761,22 +761,37 @@ app.get('/api/levels/:symbol', (req, res) => {
 });
 
 // E2: active FVG zones
+// Perf fix 2: FVG returns near-spot filtered payload by default so chart
+// consumers get ~15 rows instead of ~75. Pass ?all=1 to bypass the filter.
+// spot pulled from the WS tick cache (no extra Angel call).
 app.get('/api/fvg/:symbol', (req, res) => {
   try {
     const symbol = _normSymbol(req.params.symbol);
     const timeframe = req.query.tf || null;
     const status = req.query.status ? String(req.query.status).split(',') : ['formed', 'partial'];
-    res.json({ ok: true, data: listFvgZones(symbol, { timeframe, status }) });
+    const all = req.query.all === '1';
+    const underlying = symbol.split(':')[1];
+    const spot = !all ? lastTickByName[underlying]?.ltp ?? null : null;
+    const nearPct = !all ? Number(req.query.near || 0.02) : null;
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit || (all ? 200 : 20))));
+    const preferTimeframes = !all ? ['1H', '15m', '5m'] : null;
+    res.json({ ok: true, data: listFvgZones(symbol, { timeframe, status, spot, nearPct, limit, preferTimeframes }) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
-// E3: active order blocks
+// E3: active order blocks (same near-spot filter as FVG)
 app.get('/api/order-blocks/:symbol', (req, res) => {
   try {
     const symbol = _normSymbol(req.params.symbol);
     const timeframe = req.query.tf || null;
     const status = req.query.status ? String(req.query.status).split(',') : ['active'];
-    res.json({ ok: true, data: listOrderBlocks(symbol, { timeframe, status }) });
+    const all = req.query.all === '1';
+    const underlying = symbol.split(':')[1];
+    const spot = !all ? lastTickByName[underlying]?.ltp ?? null : null;
+    const nearPct = !all ? Number(req.query.near || 0.02) : null;
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit || (all ? 200 : 10))));
+    const preferTimeframes = !all ? ['1H', '15m', '5m'] : null;
+    res.json({ ok: true, data: listOrderBlocks(symbol, { timeframe, status, spot, nearPct, limit, preferTimeframes }) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 

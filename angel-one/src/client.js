@@ -19,7 +19,13 @@ const SOFT_AUTH_CODES = new Set(['AG8003', 'AB1010', 'AG8002']);
 // so the next scan is spaced out further.
 const RATE_LIMIT_CODES = new Set(['AB1021']);
 const _pathBackoffMult = new Map(); // path → multiplier applied on top of PATH_MIN_INTERVAL_MS
-const RATE_LIMIT_MULT_DECAY_MS = 5 * 60 * 1000; // multiplier decays back to 1 after 5 quiet minutes
+// Perf fix 1 (2026-07-30): tuned down from 5min/8×/2× → 3min/3×/1.3× because
+// the previous multiplier was causing 5-16s candle stalls in the UI whenever
+// Angel throttled once. This still absorbs bursts (three consecutive AB1021s
+// → 2.2× gate) but recovers to normal within 6 quiet minutes.
+const RATE_LIMIT_MULT_DECAY_MS = 3 * 60 * 1000;
+const RATE_LIMIT_MULT_BUMP = 1.3;
+const RATE_LIMIT_MULT_CAP = 3;
 const _pathBackoffLastAt = new Map();
 
 // Per-endpoint rate-limit gates. Angel One throttles aggressively per endpoint
@@ -58,7 +64,7 @@ async function _gate(path) {
 }
 function _bumpRateLimitBackoff(path) {
   const cur = _pathBackoffMult.get(path) || 1;
-  const next = Math.min(cur * 2, 8); // cap 8× base
+  const next = Math.min(cur * RATE_LIMIT_MULT_BUMP, RATE_LIMIT_MULT_CAP);
   _pathBackoffMult.set(path, next);
   _pathBackoffLastAt.set(path, Date.now());
 }
@@ -129,10 +135,13 @@ async function _post(path, body, { retryHardAuth = true, retrySoftAuth = true, r
     }
     // M2: AB1021 rate limit — HTTP 200 with success=false. Bump the per-path
     // gate multiplier so upstream calls space out, then retry with backoff.
+    // Perf fix 1 (2026-07-30): tightened retry backoff to 600 * 1.6^n ceilinged
+    // at ~3s so a single AB1021 doesn't chain into a 15s wait.
     if (retries403 > 0 && RATE_LIMIT_CODES.has(code)) {
       _bumpRateLimitBackoff(path);
       const attempt = 4 - retries403;
-      await sleep(1500 * Math.pow(2, attempt - 1));
+      const delay = Math.min(3000, 600 * Math.pow(1.6, attempt - 1));
+      await sleep(delay);
       return _post(path, body, { retryHardAuth, retrySoftAuth, retries403: retries403 - 1, retriesNet });
     }
     throw new Error(`POST ${path} returned success=false: ${resp.data?.message || 'unknown'} (errorcode=${code})`);

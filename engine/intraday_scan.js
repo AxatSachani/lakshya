@@ -1008,54 +1008,66 @@ async function main() {
   // Expire any stale watchlist signals up front
   if (expireStaleWatchlist) try { expireStaleWatchlist('ttl'); } catch {}
 
+  // Perf fix 3 (2026-07-30): parallelize the chain-observer step across all
+  // three symbols. Previously each symbol serialized through the V2 loop,
+  // adding ~2s × 3 = 6s to the tick and blocking the UI's shared Angel
+  // rate limit for the whole window. Now all three chains build
+  // concurrently (Angel's per-path gate still throttles internally) → ~2s
+  // total instead of ~6s. Scanner tick drops from ~17s to ~11-12s.
+  const chainsBySymbol = new Map();
+  if (buildChain) {
+    const t0 = Date.now();
+    await Promise.all(rules.watchlist.map(async (symbol) => {
+      const underlying = symbol.replace(/^(NSE|BSE):/, '');
+      try {
+        const chain = await buildChain({ underlying, strikeWindow: 12 });
+        if (chain) chainsBySymbol.set(symbol, chain);
+      } catch (e) { log(`[v2] chain-observer ${symbol} failed: ${e.message}`); }
+    }));
+    log(`[v2] chain-observer built ${chainsBySymbol.size}/${rules.watchlist.length} in ${Date.now() - t0}ms (parallel)`);
+  }
+
   for (const symbol of rules.watchlist) {
     const underlying = symbol.replace(/^(NSE|BSE):/, '');
     session.v2 = session.v2 || {};
     session.v2[symbol] = session.v2[symbol] || {};
 
-    // Audit fix (2026-07-30): oiFlow snapshot + MP snapshot must persist
-    // EVERY scan × symbol, not only when a V1 idea fires and gets enriched.
-    // Without this, oi_flow_history stays empty and the P4A watcher can't
-    // fire; max_pain_history stays sparse and MP-magnet velocity is null.
-    // Build the chain here; the V1 enrich path can still rebuild independently
-    // (Angel's rate limiter tolerates the duplicate when V1 fires ~10% of
-    // ticks). Chain build is the same cost as scoreTape+scoreBasis combined.
-    if (buildChain && scoreOiFlow) {
-      try {
-        const chain = await buildChain({ underlying, strikeWindow: 12 });
-        if (chain) {
-          const oi = scoreOiFlow(chain);
-          if (oi) {
-            session.v2[symbol].oiFlow = oi;
-            if (saveOiFlowSnap) {
-              saveOiFlowSnap({
-                symbol, ts: session.istTime,
-                score: oi.score, direction: oi.direction,
-                atm: oi.atm, spot: oi.spot,
-                considered_strikes: oi.factors?.considered_strikes,
-                reasons: oi.reasons,
-              });
-            }
-            log(`[v2] ${symbol} oiFlow=${oi.direction} score=${oi.score}`);
-          }
-          if (recordMpDrift && chain.analytics?.maxPain?.strike && chain.spot) {
-            try {
-              const mp = recordMpDrift(symbol, chain.analytics.maxPain.strike, chain.spot, session.istTime);
-              if (recentMpVelocity) {
-                try {
-                  const vel = recentMpVelocity(symbol, 30);
-                  mp.velocity_pts_per_min = vel.velocity_pts_per_min;
-                  mp.velocity_direction = vel.direction;
-                  mp.velocity_samples = vel.samples;
-                } catch { /* first sample of session — no history yet */ }
-              }
-              session.v2[symbol].maxPainDrift = mp;
-              log(`[v2] ${symbol} MP=${mp.max_pain} spot=${mp.spot?.toFixed?.(2)} vel=${mp.velocity_pts_per_min ?? 'n/a'}pts/min`);
-            } catch (e) { log(`[v2] mpDrift ${symbol} failed: ${e.message}`); }
-          }
+    // Consume the pre-built chain (perf fix 3). oiFlow scoring + MP capture
+    // are cheap (pure JS + one DB write); done in the sync per-symbol phase
+    // so ordering with the other observers is unchanged.
+    const chain = chainsBySymbol.get(symbol);
+    if (chain && scoreOiFlow) {
+      const oi = scoreOiFlow(chain);
+      if (oi) {
+        session.v2[symbol].oiFlow = oi;
+        if (saveOiFlowSnap) {
+          try {
+            saveOiFlowSnap({
+              symbol, ts: session.istTime,
+              score: oi.score, direction: oi.direction,
+              atm: oi.atm, spot: oi.spot,
+              considered_strikes: oi.factors?.considered_strikes,
+              reasons: oi.reasons,
+            });
+          } catch (e) { log(`[v2] oiFlow persist ${symbol} failed: ${e.message}`); }
         }
-      } catch (e) { log(`[v2] chain-observer ${symbol} failed: ${e.message}`); }
-      await sleep(200);
+        log(`[v2] ${symbol} oiFlow=${oi.direction} score=${oi.score}`);
+      }
+      if (recordMpDrift && chain.analytics?.maxPain?.strike && chain.spot) {
+        try {
+          const mp = recordMpDrift(symbol, chain.analytics.maxPain.strike, chain.spot, session.istTime);
+          if (recentMpVelocity) {
+            try {
+              const vel = recentMpVelocity(symbol, 30);
+              mp.velocity_pts_per_min = vel.velocity_pts_per_min;
+              mp.velocity_direction = vel.direction;
+              mp.velocity_samples = vel.samples;
+            } catch { /* first sample of session */ }
+          }
+          session.v2[symbol].maxPainDrift = mp;
+          log(`[v2] ${symbol} MP=${mp.max_pain} spot=${mp.spot?.toFixed?.(2)} vel=${mp.velocity_pts_per_min ?? 'n/a'}pts/min`);
+        } catch (e) { log(`[v2] mpDrift ${symbol} failed: ${e.message}`); }
+      }
     }
 
     // Leading signals

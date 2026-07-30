@@ -374,7 +374,15 @@ export function updateFvgStatus(id, status, last_price = null) {
   if (!col) return;
   db.prepare(`UPDATE fvg_zones SET status = ?, ${col} = datetime('now'), last_price = ? WHERE id = ?`).run(status, last_price, id);
 }
-export function listFvgZones(symbol, { timeframe = null, status = null } = {}) {
+// Perf fix 2 (2026-07-30): nearSpot filters by (spot ± spot*nearPct), limit
+// caps the returned rows, and preferTimeframes gets priority-sort so higher
+// TFs land first when the caller only wants top N. Chart consumers now
+// receive a 15-row payload instead of 75 → ~30 chart lines instead of ~230.
+export function listFvgZones(symbol, {
+  timeframe = null, status = null,
+  spot = null, nearPct = null,
+  limit = 200, preferTimeframes = null,
+} = {}) {
   let q = `SELECT * FROM fvg_zones WHERE symbol = ?`;
   const args = [symbol];
   if (timeframe) { q += ` AND timeframe = ?`; args.push(timeframe); }
@@ -382,8 +390,28 @@ export function listFvgZones(symbol, { timeframe = null, status = null } = {}) {
     if (Array.isArray(status)) { q += ` AND status IN (${status.map(() => '?').join(',')})`; args.push(...status); }
     else { q += ` AND status = ?`; args.push(status); }
   }
-  q += ` ORDER BY formed_at DESC LIMIT 200`;
-  return db.prepare(q).all(...args);
+  // Distance filter runs in SQL to avoid pulling all rows.
+  if (spot != null && nearPct != null && isFinite(spot) && spot > 0) {
+    const lo = spot * (1 - nearPct);
+    const hi = spot * (1 + nearPct);
+    // A zone is "near" if either edge is inside [lo, hi] OR the zone
+    // brackets the spot entirely.
+    q += ` AND ((bottom <= ? AND top >= ?) OR (bottom BETWEEN ? AND ?) OR (top BETWEEN ? AND ?))`;
+    args.push(hi, lo, lo, hi, lo, hi);
+  }
+  q += ` ORDER BY formed_at DESC LIMIT ?`;
+  args.push(Math.max(1, Math.min(2000, limit * 3))); // fetch buffer for tf-priority re-sort
+  const rows = db.prepare(q).all(...args);
+  if (preferTimeframes?.length) {
+    const rank = new Map(preferTimeframes.map((tf, i) => [tf, i]));
+    rows.sort((a, b) => {
+      const ra = rank.has(a.timeframe) ? rank.get(a.timeframe) : 999;
+      const rb = rank.has(b.timeframe) ? rank.get(b.timeframe) : 999;
+      if (ra !== rb) return ra - rb;
+      return a.formed_at < b.formed_at ? 1 : -1;
+    });
+  }
+  return rows.slice(0, limit);
 }
 
 const _insertOb = db.prepare(`
@@ -399,7 +427,12 @@ export function updateOrderBlockStatus(id, status) {
   if (!col) return;
   db.prepare(`UPDATE order_blocks SET status = ?, ${col} = datetime('now') WHERE id = ?`).run(status, id);
 }
-export function listOrderBlocks(symbol, { timeframe = null, status = null } = {}) {
+// Perf fix 2: same near-spot + limit + tf-priority as listFvgZones.
+export function listOrderBlocks(symbol, {
+  timeframe = null, status = null,
+  spot = null, nearPct = null,
+  limit = 200, preferTimeframes = null,
+} = {}) {
   let q = `SELECT * FROM order_blocks WHERE symbol = ?`;
   const args = [symbol];
   if (timeframe) { q += ` AND timeframe = ?`; args.push(timeframe); }
@@ -407,8 +440,25 @@ export function listOrderBlocks(symbol, { timeframe = null, status = null } = {}
     if (Array.isArray(status)) { q += ` AND status IN (${status.map(() => '?').join(',')})`; args.push(...status); }
     else { q += ` AND status = ?`; args.push(status); }
   }
-  q += ` ORDER BY formed_at DESC LIMIT 200`;
-  return db.prepare(q).all(...args);
+  if (spot != null && nearPct != null && isFinite(spot) && spot > 0) {
+    const lo = spot * (1 - nearPct);
+    const hi = spot * (1 + nearPct);
+    q += ` AND ((bottom <= ? AND top >= ?) OR (bottom BETWEEN ? AND ?) OR (top BETWEEN ? AND ?))`;
+    args.push(hi, lo, lo, hi, lo, hi);
+  }
+  q += ` ORDER BY formed_at DESC LIMIT ?`;
+  args.push(Math.max(1, Math.min(2000, limit * 3)));
+  const rows = db.prepare(q).all(...args);
+  if (preferTimeframes?.length) {
+    const rank = new Map(preferTimeframes.map((tf, i) => [tf, i]));
+    rows.sort((a, b) => {
+      const ra = rank.has(a.timeframe) ? rank.get(a.timeframe) : 999;
+      const rb = rank.has(b.timeframe) ? rank.get(b.timeframe) : 999;
+      if (ra !== rb) return ra - rb;
+      return a.formed_at < b.formed_at ? 1 : -1;
+    });
+  }
+  return rows.slice(0, limit);
 }
 
 const _insertWl = db.prepare(`
