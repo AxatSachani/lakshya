@@ -51,6 +51,10 @@ export const market = {
   slCauses: (hours = 168) =>
     api.get<{ ok: boolean; hours: number; data: SlCauseRow[] }>(`/api/sl-causes?hours=${hours}`),
 
+  // P4B: Backtesting replay projection — what would post-P3 WR have been?
+  replay: (days = 30) =>
+    api.get<ReplayResult & { ok: boolean; cached: boolean }>(`/api/replay?days=${days}`),
+
   // P3.Future.3: history-tab archive endpoints. Powered by Postgres via
   // buildArchiveRouter — same shape the legacy /history.html called.
   archiveIdeas: (q: ArchiveQuery) =>
@@ -107,6 +111,21 @@ export interface SlCauseRow {
   avg_mfe: number | null;
   avg_mae: number | null;
   avg_bars: number | null;
+}
+
+export interface ReplayResult {
+  window_days: number;
+  generated_at: string;
+  total_labeled: number;
+  actual: { wins: number; hit_t1: number; hit_t2: number; losses: number; win_rate_pct: number | null };
+  projected: {
+    passed_emit_gates: number; suppressed_total: number;
+    wins_optimistic: number; wins_adjusted: number; losses: number;
+    win_rate_pct_optimistic: number | null; win_rate_pct_adjusted: number | null;
+    wr_delta_pct: number | null;
+  };
+  suppressions_by_gate: Record<string, number>;
+  early_exits: { total: number; would_have_won: number };
 }
 
 // ── Anticipation-engine response types ─────────────────

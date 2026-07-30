@@ -780,6 +780,25 @@ app.get('/api/order-blocks/:symbol', (req, res) => {
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// P4B: Backtesting replay endpoint. Counterfactual audit that runs the
+// current P3 gate chain over historical labeled ideas and projects the
+// post-fix WR. Cached in-memory for 5 minutes because the walk is not
+// free (touches DB + parses factor JSON).
+let _replayCache = { key: null, at: 0, data: null };
+app.get('/api/replay', async (req, res) => {
+  try {
+    const days = Math.min(90, Math.max(1, Number(req.query.days || 30)));
+    const key = `d=${days}`;
+    if (_replayCache.key === key && Date.now() - _replayCache.at < 5 * 60 * 1000) {
+      return res.json({ ok: true, cached: true, ...(_replayCache.data) });
+    }
+    const { runReplay } = await import(join(PROJECT_ROOT, 'engine', 'replay.js'));
+    const data = await runReplay({ days });
+    _replayCache = { key, at: Date.now(), data };
+    res.json({ ok: true, cached: false, ...data });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 // P3.Future.2: SL cause-of-death distribution. Powers the dashboard tile
 // that shows which failure modes are hurting most, so tuning decisions
 // come from data instead of intuition. Default window: 7 days.

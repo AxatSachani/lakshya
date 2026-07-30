@@ -15,6 +15,7 @@
   import V2SignalsStrip from '$lib/components/V2SignalsStrip.svelte';
   import WatchlistPanel from '$lib/components/WatchlistPanel.svelte';
   import SlCausesTile from '$lib/components/SlCausesTile.svelte';
+  import ReplayTile from '$lib/components/ReplayTile.svelte';
   import { marketStatus } from '$lib/stores/marketHours';
   import { indexCardsVisible } from '$lib/stores/scrollState';
 
@@ -163,6 +164,7 @@
     <div class="flex flex-col gap-3">
       <IdeasSummary />
       <SlCausesTile />
+      <ReplayTile />
     </div>
   </div>
 
