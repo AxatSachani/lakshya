@@ -6,11 +6,14 @@
 
   let expanded = $state(false);
 
-  const isCe = idea.trade_type === 'CE_buy';
-  const entry = idea.premium_at_emit ?? idea.enrichment?.premium?.entry ?? null;
-  const stopP = idea.enrichment?.premium?.stop ?? null;
-  const t1P = idea.enrichment?.premium?.target_1 ?? null;
-  const t2P = idea.enrichment?.premium?.target_2 ?? null;
+  // start.sh audit fix: derive these off `idea` reactively — otherwise a
+  // parent that updates the idea (e.g. auto-label completes) leaves the
+  // tile showing stale entry/stop/T1/T2 values.
+  let isCe = $derived(idea.trade_type === 'CE_buy');
+  let entry = $derived(idea.premium_at_emit ?? idea.enrichment?.premium?.entry ?? null);
+  let stopP = $derived(idea.enrichment?.premium?.stop ?? null);
+  let t1P = $derived(idea.enrichment?.premium?.target_1 ?? null);
+  let t2P = $derived(idea.enrichment?.premium?.target_2 ?? null);
 
   // Status color
   let statusMeta = $derived.by(() => {

@@ -12,6 +12,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const HARD_AUTH_CODES = new Set(['AG8001']);
 // These can be cured by exchanging the refresh token for a new JWT.
 const SOFT_AUTH_CODES = new Set(['AG8003', 'AB1010', 'AG8002']);
+// M2 audit fix: Angel returns HTTP 200 with success=false + AB1021 when the
+// per-endpoint rate limit is exceeded (typically getCandleData when the
+// scanner + dashboard fire concurrently). Treat these as retryable with
+// exponential backoff and adaptively tighten the per-path gate afterwards
+// so the next scan is spaced out further.
+const RATE_LIMIT_CODES = new Set(['AB1021']);
+const _pathBackoffMult = new Map(); // path → multiplier applied on top of PATH_MIN_INTERVAL_MS
+const RATE_LIMIT_MULT_DECAY_MS = 5 * 60 * 1000; // multiplier decays back to 1 after 5 quiet minutes
+const _pathBackoffLastAt = new Map();
 
 // Per-endpoint rate-limit gates. Angel One throttles aggressively per endpoint
 // (notably optionGreek ≈ 1 RPS); concurrent calls and quick-fire bursts get 403.
@@ -25,8 +34,18 @@ const PATH_MIN_INTERVAL_MS = {
   '/rest/secure/angelbroking/historical/v1/getCandleData': 700,
 };
 async function _gate(path) {
-  const minMs = PATH_MIN_INTERVAL_MS[path];
-  if (!minMs) return;
+  const baseMs = PATH_MIN_INTERVAL_MS[path];
+  if (!baseMs) return;
+  // Adaptive multiplier from AB1021 feedback: after a rate-limit event we
+  // double the gap and decay back to 1× after RATE_LIMIT_MULT_DECAY_MS quiet.
+  let mult = _pathBackoffMult.get(path) || 1;
+  const lastMultAt = _pathBackoffLastAt.get(path) || 0;
+  if (mult > 1 && Date.now() - lastMultAt > RATE_LIMIT_MULT_DECAY_MS) {
+    mult = Math.max(1, mult / 2);
+    _pathBackoffMult.set(path, mult);
+    _pathBackoffLastAt.set(path, Date.now());
+  }
+  const minMs = Math.round(baseMs * mult);
   const g = _gates.get(path) || { last: 0, pending: Promise.resolve() };
   const next = g.pending.then(async () => {
     const wait = g.last + minMs - Date.now();
@@ -36,6 +55,12 @@ async function _gate(path) {
   g.pending = next.catch(() => {}); // never let a rejection break the chain
   _gates.set(path, g);
   return next;
+}
+function _bumpRateLimitBackoff(path) {
+  const cur = _pathBackoffMult.get(path) || 1;
+  const next = Math.min(cur * 2, 8); // cap 8× base
+  _pathBackoffMult.set(path, next);
+  _pathBackoffLastAt.set(path, Date.now());
 }
 
 // Angel returns HTTP 200 with `{success:false, errorCode:"AG8001"}` for invalid
@@ -101,6 +126,14 @@ async function _post(path, body, { retryHardAuth = true, retrySoftAuth = true, r
       try { await refresh(session); }
       catch { await login({ force: true }); }
       return _post(path, body, { retryHardAuth, retrySoftAuth: false, retries403, retriesNet });
+    }
+    // M2: AB1021 rate limit — HTTP 200 with success=false. Bump the per-path
+    // gate multiplier so upstream calls space out, then retry with backoff.
+    if (retries403 > 0 && RATE_LIMIT_CODES.has(code)) {
+      _bumpRateLimitBackoff(path);
+      const attempt = 4 - retries403;
+      await sleep(1500 * Math.pow(2, attempt - 1));
+      return _post(path, body, { retryHardAuth, retrySoftAuth, retries403: retries403 - 1, retriesNet });
     }
     throw new Error(`POST ${path} returned success=false: ${resp.data?.message || 'unknown'} (errorcode=${code})`);
   }

@@ -16,7 +16,9 @@
     fmt?: (n: number) => string;
   } = $props();
 
-  let el: HTMLDivElement;
+  // start.sh audit fix: bind:this targets need $state in Svelte 5 so the
+  // ResizeObserver + createChart mount fire against the latest node.
+  let el = $state<HTMLDivElement | undefined>(undefined);
   let chart: IChartApi | null = null;
   let series: ISeriesApi<'Line'> | null = null;
 

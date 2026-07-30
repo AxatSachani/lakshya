@@ -40,27 +40,44 @@ ON CONFLICT (underlying, symbol) DO UPDATE SET
   updated_at   = now()
 `;
 
-const result = { trigger, startedAt: new Date().toISOString(), perIndex: {}, status: 'ok', error: null };
+const result = { trigger, startedAt: new Date().toISOString(), perIndex: {}, status: 'ok', error: null, attempts: 0 };
 
-try {
+// M1 audit fix: exponential-backoff retry for network failures.
+// Constituents agent runs after system wake / on cron; DNS or Angel API can
+// still be unreachable for the first few minutes. Rather than exit(1)
+// (LaunchAgent marks agent failed), retry inside the process. Only counts
+// against the network-error category; a schema/permission error fails fast.
+const BACKOFF_DELAYS_MS = [
+  60 * 1000,        // 1 min
+  5 * 60 * 1000,    // 5 min
+  15 * 60 * 1000,   // 15 min
+  60 * 60 * 1000,   // 60 min
+];
+const NETWORK_ERR_PATTERNS = [
+  /ENOTFOUND/i, /ECONNRESET/i, /ETIMEDOUT/i, /EAI_AGAIN/i,
+  /stream has been aborted/i, /fetch failed/i, /getaddrinfo/i,
+  /socket hang up/i, /network is unreachable/i,
+];
+const isNetworkErr = (e) => NETWORK_ERR_PATTERNS.some((rx) => rx.test(e.message || ''));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function syncOnce() {
   for (const u of UNDERLYINGS) {
     const built = await buildConstituents(u);
     const symbols = built.constituents.map((c) => c.symbol);
-    const asOf = built.asOf; // ISO date string from seed
+    const asOf = built.asOf;
     let inserted = 0;
     for (const c of built.constituents) {
       await pool.query(UPSERT_SQL, [
         u, c.symbol, c.company_name, c.industry, c.sector, c.isin,
         c.angel_token, c.angel_exch, c.weight_pct, c.weight_rank, asOf,
       ]);
-      // Snapshot for history.
       await pool.query(
         `INSERT INTO constituent_weights_history (underlying, symbol, weight_pct, weight_rank) VALUES ($1,$2,$3,$4)`,
         [u, c.symbol, c.weight_pct, c.weight_rank],
       );
       inserted++;
     }
-    // Mark any rows not in the fresh list as inactive (likely removed at rebalance).
     const r = await pool.query(
       `UPDATE index_constituents SET active = FALSE, updated_at = now()
         WHERE underlying = $1 AND symbol <> ALL($2::text[]) AND active = TRUE`,
@@ -70,10 +87,30 @@ try {
     result.perIndex[u] = { count: built.constituents.length, deactivated: r.rowCount, missingAngelToken: noToken };
     console.log(`[constituents] ${u}: ${inserted} upserted, ${r.rowCount} deactivated, ${noToken} without Angel token`);
   }
+}
+
+try {
+  const MAX_ATTEMPTS = BACKOFF_DELAYS_MS.length + 1;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    result.attempts = attempt;
+    try {
+      await syncOnce();
+      break; // success
+    } catch (e) {
+      if (attempt >= MAX_ATTEMPTS || !isNetworkErr(e)) throw e;
+      const nextDelay = BACKOFF_DELAYS_MS[attempt - 1];
+      const mins = Math.round(nextDelay / 60000);
+      console.warn(`[constituents] attempt ${attempt}/${MAX_ATTEMPTS} failed (${e.message}) — retrying in ${mins}m`);
+      await sleep(nextDelay);
+    }
+  }
 } catch (e) {
   result.status = 'error';
   result.error = e.message;
-  console.error('[constituents] sync failed:', e.message);
+  console.error(`[constituents] sync FAILED after ${result.attempts} attempt(s):`, e.message);
+  // Cached fallback: if a prior successful snapshot exists in Postgres,
+  // downstream (breadth.js) will still read the last-known constituents.
+  // We just log and exit non-zero so the LaunchAgent surfaces the failure.
 } finally {
   result.finishedAt = new Date().toISOString();
   console.log(JSON.stringify(result, null, 2));

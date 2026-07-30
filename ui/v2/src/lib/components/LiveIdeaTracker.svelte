@@ -18,37 +18,38 @@
   let trough = $state<number | null>(null);
   let pollTimer: ReturnType<typeof setInterval>;
 
-  // Extract every field we can from the idea + enrichment payload
-  const isCe = idea.trade_type === 'CE_buy';
-  const entry = idea.premium_at_emit ?? idea.enrichment?.premium?.entry ?? null;
-  const stopP = idea.enrichment?.premium?.stop ?? null;
-  const t1P = idea.enrichment?.premium?.target_1 ?? null;
-  const t2P = idea.enrichment?.premium?.target_2 ?? null;
-  const riskPerLot = idea.enrichment?.premium?.risk_per_lot ?? null;
-  const pctT1 = idea.enrichment?.premium?.pct_t1 ?? null;
-  const pctT2 = idea.enrichment?.premium?.pct_t2 ?? null;
-  const spotAtEmit = idea.spot ?? idea.enrichment?.spot ?? null;
-  const stopSpot = idea.stop ?? null;
-  const t1Spot = idea.target_1 ?? null;
-  const t2Spot = idea.target_2 ?? null;
-  const riskPoints = idea.risk_points ?? null;
-  const strike = idea.strike ?? idea.enrichment?.pickedStrike ?? null;
-  const atm = idea.enrichment?.atm ?? null;
-  const expiry = idea.enrichment?.expiry ?? null;
+  // start.sh audit fix: derive every idea.* field via $derived so the tracker
+  // updates when the parent hot-swaps the idea prop (e.g. status change).
+  let isCe = $derived(idea.trade_type === 'CE_buy');
+  let entry = $derived(idea.premium_at_emit ?? idea.enrichment?.premium?.entry ?? null);
+  let stopP = $derived(idea.enrichment?.premium?.stop ?? null);
+  let t1P = $derived(idea.enrichment?.premium?.target_1 ?? null);
+  let t2P = $derived(idea.enrichment?.premium?.target_2 ?? null);
+  let riskPerLot = $derived(idea.enrichment?.premium?.risk_per_lot ?? null);
+  let pctT1 = $derived(idea.enrichment?.premium?.pct_t1 ?? null);
+  let pctT2 = $derived(idea.enrichment?.premium?.pct_t2 ?? null);
+  let spotAtEmit = $derived(idea.spot ?? idea.enrichment?.spot ?? null);
+  let stopSpot = $derived(idea.stop ?? null);
+  let t1Spot = $derived(idea.target_1 ?? null);
+  let t2Spot = $derived(idea.target_2 ?? null);
+  let riskPoints = $derived(idea.risk_points ?? null);
+  let strike = $derived(idea.strike ?? idea.enrichment?.pickedStrike ?? null);
+  let atm = $derived(idea.enrichment?.atm ?? null);
+  let expiry = $derived(idea.enrichment?.expiry ?? null);
 
-  const rawLeg = idea.leg_symbol || idea.enrichment?.leg?.symbol || '';
-  const apiSym = legSymbolToUrlSym(rawLeg) || rawLeg;
+  let rawLeg = $derived(idea.leg_symbol || idea.enrichment?.leg?.symbol || '');
+  let apiSym = $derived(legSymbolToUrlSym(rawLeg) || rawLeg);
 
   // Greeks at emit
-  const deltaEmit = idea.delta ?? idea.enrichment?.leg?.delta ?? null;
-  const thetaEmit = idea.theta ?? idea.enrichment?.leg?.theta ?? null;
-  const ivEmit = idea.iv ?? idea.enrichment?.leg?.iv ?? null;
-  const oiEmit = idea.oi ?? idea.enrichment?.leg?.oi ?? null;
-  const ivRegime = idea.iv_regime ?? idea.enrichment?.ivRegime?.label ?? null;
-  const atmIv = idea.atm_iv ?? idea.enrichment?.ivRegime?.atmIV ?? null;
-  const maxPain = idea.max_pain ?? idea.enrichment?.maxPain?.strike ?? null;
-  const maxPainBias = idea.max_pain_bias ?? idea.enrichment?.maxPain?.bias ?? null;
-  const pcr = idea.pcr ?? idea.enrichment?.pcr?.value ?? null;
+  let deltaEmit = $derived(idea.delta ?? idea.enrichment?.leg?.delta ?? null);
+  let thetaEmit = $derived(idea.theta ?? idea.enrichment?.leg?.theta ?? null);
+  let ivEmit = $derived(idea.iv ?? idea.enrichment?.leg?.iv ?? null);
+  let oiEmit = $derived(idea.oi ?? idea.enrichment?.leg?.oi ?? null);
+  let ivRegime = $derived(idea.iv_regime ?? idea.enrichment?.ivRegime?.label ?? null);
+  let atmIv = $derived(idea.atm_iv ?? idea.enrichment?.ivRegime?.atmIV ?? null);
+  let maxPain = $derived(idea.max_pain ?? idea.enrichment?.maxPain?.strike ?? null);
+  let maxPainBias = $derived(idea.max_pain_bias ?? idea.enrichment?.maxPain?.bias ?? null);
+  let pcr = $derived(idea.pcr ?? idea.enrichment?.pcr?.value ?? null);
 
   // Live underlying spot
   let underlyingKey = $derived.by<Underlying>(() => {

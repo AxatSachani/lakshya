@@ -9,6 +9,31 @@ import { greeksFromQuote, ttmYears } from './blackScholes.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function chunk(arr, size) { const out = []; for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size)); return out; }
 
+// M4 (audit fix): per-process dedupe for the "greeks fetch failed" log line.
+// SENSEX's optionGreek is NSE-only so it fails EVERY chain build with the
+// same AB9019 message, drowning ui.err.log. We log the first occurrence per
+// (underlying + error signature) and thereafter just increment a counter
+// that's summarized periodically.
+const _greeksErrCounts = new Map(); // key = `${underlying}:${errSig}`
+const _greeksErrFirstLoggedAt = new Map();
+const _GREEKS_ERR_SUMMARY_INTERVAL_MS = 15 * 60 * 1000; // 15 min
+function logGreeksFailure(underlying, err) {
+  const sig = (err.message || '').split('\n')[0].slice(0, 120);
+  const key = `${underlying}:${sig}`;
+  const n = (_greeksErrCounts.get(key) || 0) + 1;
+  _greeksErrCounts.set(key, n);
+  const lastAt = _greeksErrFirstLoggedAt.get(key);
+  const now = Date.now();
+  if (!lastAt) {
+    process.stderr.write(`[chain] greeks fetch failed for ${underlying} (continuing without): ${sig}\n`);
+    _greeksErrFirstLoggedAt.set(key, now);
+  } else if (now - lastAt >= _GREEKS_ERR_SUMMARY_INTERVAL_MS) {
+    process.stderr.write(`[chain] greeks fetch failed for ${underlying} — ${n} occurrences in last ${Math.round((now - lastAt) / 60000)}m: ${sig}\n`);
+    _greeksErrFirstLoggedAt.set(key, now);
+    _greeksErrCounts.set(key, 0);
+  }
+}
+
 // Build full option chain for one underlying + expiry.
 // Returns: { underlying, expiry, spot, atm, rows: [{strike, CE, PE}], analytics: {maxPain, pcr, ivRegime} }
 export async function buildChain({ underlying, expiry, strikeWindow = 20 }) {
@@ -51,8 +76,9 @@ export async function buildChain({ underlying, expiry, strikeWindow = 20 }) {
   try {
     greeks = await getOptionGreeks({ name: underlying, expirydate: exp }) || [];
   } catch (e) {
-    // optionGreek can fail off-market; continue without Greeks
-    process.stderr.write(`[chain] greeks fetch failed (continuing without): ${e.message}\n`);
+    // optionGreek can fail off-market or on non-NSE (SENSEX); continue without.
+    // M4 audit fix: dedupe log to prevent log-flood.
+    logGreeksFailure(underlying, e);
   }
   const greeksByKey = {};
   for (const g of greeks) {
@@ -100,7 +126,15 @@ export async function buildChain({ underlying, expiry, strikeWindow = 20 }) {
     };
   }
   if (bsFallbackCount > 0) {
-    process.stderr.write(`[chain] ${underlying}: filled ${bsFallbackCount} legs with local BS greeks (broker greeks missing)\n`);
+    // M4 audit fix: log only once per underlying per 15 min — SENSEX always
+    // trips this and would otherwise print on every scan.
+    const key = `bsFallback:${underlying}`;
+    const lastAt = _greeksErrFirstLoggedAt.get(key);
+    const now = Date.now();
+    if (!lastAt || now - lastAt >= _GREEKS_ERR_SUMMARY_INTERVAL_MS) {
+      process.stderr.write(`[chain] ${underlying}: filled ${bsFallbackCount} legs with local BS greeks (broker greeks missing)\n`);
+      _greeksErrFirstLoggedAt.set(key, now);
+    }
   }
   const rows = [...byStrike.values()].sort((a, b) => a.strike - b.strike);
 

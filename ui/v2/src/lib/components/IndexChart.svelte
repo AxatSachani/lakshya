@@ -52,12 +52,38 @@
   let pivotLines: IPriceLine[] = [];
   let prevLines: IPriceLine[] = [];
   let orLines: IPriceLine[] = [];
+  // Chart-integration overlays: FVG, OB, volume-profile levels.
+  let showLevels = $state(true);
+  let showFvg = $state(true);
+  let showOb = $state(false);   // off by default — OBs are noisier
+  let dailyLevels = $state<import('$lib/api/market').DailyLevels | null>(null);
+  let fvgZones = $state<import('$lib/api/market').FvgZone[]>([]);
+  let obZones = $state<import('$lib/api/market').OrderBlock[]>([]);
+  let levelLines: IPriceLine[] = [];
+  let fvgLines: IPriceLine[] = [];
+  let obLines: IPriceLine[] = [];
 
   async function loadDaily() {
     try {
       const r = await market.candles(underlying, 'D', false);
       overlayDaily = r.bars;
     } catch { overlayDaily = []; }
+  }
+
+  // Chart-integration data loaders (only when overlays enabled).
+  async function loadStructural() {
+    try {
+      const [l, f, o] = await Promise.all([
+        market.levels(underlying).catch(() => ({ data: null })),
+        market.fvg(underlying).catch(() => ({ data: [] })),
+        market.orderBlocks(underlying).catch(() => ({ data: [] })),
+      ]);
+      dailyLevels = l.data ?? null;
+      // Filter FVGs & OBs to active states (formed/partial for FVG, active for OB)
+      // and, for FVG, prefer the timeframe closest to the current view.
+      fvgZones = (f.data || []).filter((z) => ['formed', 'partial'].includes(z.status));
+      obZones = (o.data || []).filter((z) => z.status === 'active');
+    } catch { /* graceful — no chart data */ }
   }
   function clearLines(arr: IPriceLine[]) {
     if (!candleSeries) return;
@@ -111,11 +137,65 @@
         }));
       }
     }
+
+    // Volume-profile levels: POC / VAH / VAL from daily_levels table.
+    clearLines(levelLines);
+    if (showLevels && dailyLevels) {
+      const items: [string, number | null, string, LineStyle][] = [
+        ['POC', dailyLevels.poc, '#ffd166', LineStyle.Solid],
+        ['VAH', dailyLevels.vah, '#ffd166', LineStyle.Dotted],
+        ['VAL', dailyLevels.val, '#ffd166', LineStyle.Dotted],
+      ];
+      for (const [title, price, color, style] of items) {
+        if (price == null || !Number.isFinite(price)) continue;
+        levelLines.push(candleSeries.createPriceLine({
+          price, color, lineWidth: 1, lineStyle: style, title, axisLabelVisible: true
+        }));
+      }
+    }
+
+    // FVG zones: show TOP + BOTTOM boundaries per active zone. Direction
+    // colored (bullish green tint, bearish red tint). Titled with timeframe.
+    clearLines(fvgLines);
+    if (showFvg && fvgZones.length) {
+      // Prefer higher timeframes visible on the axis label — but draw all
+      // active zones so the trader can see which levels are in play.
+      for (const z of fvgZones) {
+        const color = z.direction === 'bullish' ? '#26d782' : '#ff5577';
+        const style = z.status === 'partial' ? LineStyle.Dashed : LineStyle.Dotted;
+        const tag = `FVG ${z.timeframe}`;
+        fvgLines.push(candleSeries.createPriceLine({
+          price: z.top, color, lineWidth: 1, lineStyle: style, title: `${tag}↑`, axisLabelVisible: false
+        }));
+        fvgLines.push(candleSeries.createPriceLine({
+          price: z.bottom, color, lineWidth: 1, lineStyle: style, title: `${tag}↓`, axisLabelVisible: false
+        }));
+      }
+    }
+
+    // Order blocks: TOP + BOTTOM per active OB, direction colored, timeframe
+    // in title. Off by default because OBs are noisier than FVGs.
+    clearLines(obLines);
+    if (showOb && obZones.length) {
+      for (const z of obZones) {
+        const color = z.direction === 'bullish' ? '#7ce38b' : '#ffa080';
+        const style = LineStyle.Dashed;
+        const tag = `OB ${z.timeframe}`;
+        obLines.push(candleSeries.createPriceLine({
+          price: z.top, color, lineWidth: 1, lineStyle: style, title: `${tag}↑`, axisLabelVisible: false
+        }));
+        obLines.push(candleSeries.createPriceLine({
+          price: z.bottom, color, lineWidth: 1, lineStyle: style, title: `${tag}↓`, axisLabelVisible: false
+        }));
+      }
+    }
   }
   $effect(() => {
     // Rerun whenever toggles change or new data arrives.
     void showPivots; void showPrevDay; void showOR;
+    void showLevels; void showFvg; void showOb;
     void overlayDaily; void resp;
+    void dailyLevels; void fvgZones; void obZones;
     applyOverlays();
   });
 
@@ -227,8 +307,8 @@
   onMount(() => {
     setupChart();
     load();
-    if (enableOverlays) loadDaily();
-    pollTimer = setInterval(load, 15_000);
+    if (enableOverlays) { loadDaily(); loadStructural(); }
+    pollTimer = setInterval(() => { load(); if (enableOverlays) loadStructural(); }, 15_000);
     const ro = new ResizeObserver(() => { if (chart && el) chart.applyOptions({ width: el.clientWidth }); });
     ro.observe(el);
     return () => ro.disconnect();
@@ -242,7 +322,7 @@
   // Reload when tf / cash / underlying changes
   $effect(() => { void tf; void underlying; void cash; if (chart) load(); });
   // Reload daily on symbol change too
-  $effect(() => { void underlying; if (enableOverlays) loadDaily(); });
+  $effect(() => { void underlying; if (enableOverlays) { loadDaily(); loadStructural(); } });
 
   // Live-tick patch: when in Cash mode, update the forming candle with each
   // WebSocket spot tick so the last bar (open/high/low/close) reflects the
@@ -299,6 +379,21 @@
         onclick={() => (showOR = !showOR)}
         data-tip="Opening Range — high and low of the first 30 minutes (09:15–09:45 IST). Breakout above OR-H = momentum long bias; breakdown below OR-L = momentum short bias; staying inside OR = chop / range-bound day. The single most actionable intraday level for index futures."
       >OR</button>
+      <button
+        class="px-1.5 py-0.5 text-[10px] rounded {showLevels ? 'bg-bg-700 text-ink' : 'text-ink-dim hover:text-ink-muted'}"
+        onclick={() => (showLevels = !showLevels)}
+        data-tip="Volume Profile levels — POC / VAH / VAL from prior session's 1m bars. POC (Point of Control) = most-traded price = strongest magnet. VAH / VAL bound the 70% value area. Break outside VA = expansion; return to POC = mean reversion. Populated nightly from `daily_levels`."
+      >Lvls</button>
+      <button
+        class="px-1.5 py-0.5 text-[10px] rounded {showFvg ? 'bg-bg-700 text-ink' : 'text-ink-dim hover:text-ink-muted'}"
+        onclick={() => (showFvg = !showFvg)}
+        data-tip="Fair Value Gaps — 3-candle imbalance zones where price left an untraded gap between candle 1's wick and candle 3's wick. Green = bullish (buyers left the gap), red = bearish. Active zones pull price back for fills. Solid = formed, dashed = partially filled."
+      >FVG</button>
+      <button
+        class="px-1.5 py-0.5 text-[10px] rounded {showOb ? 'bg-bg-700 text-ink' : 'text-ink-dim hover:text-ink-muted'}"
+        onclick={() => (showOb = !showOb)}
+        data-tip="Order Blocks — last opposite-color candle before a displacement move (≥1.5× ATR14). Marks institutional positioning; a return to the OB often produces a reversal or a continuation. Off by default (noisier than FVGs)."
+      >OB</button>
     {/if}
 
     <div class="ml-auto flex items-center gap-1">
