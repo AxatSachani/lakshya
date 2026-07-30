@@ -156,6 +156,14 @@ _ensureCol('entry_context_json',    'TEXT');   // { level|fvg|ob that triggered 
 // Server auto-dismisses on this stamp so a fired-once check doesn't re-fire.
 _ensureCol('thesis_invalidated_at', 'TEXT');
 _ensureCol('thesis_invalidated_reason', 'TEXT');
+// P3.Future.2: SL cause-of-death category. Populated by the auto-labeler
+// only when auto_label_status = 'hit_sl'. Values:
+//   noise_stop                — SL too tight (MFE<3%, MAE hit within 5 bars)
+//   thesis_invalidated_pre_sl — entry FVG/OB flipped to dead before terminal SL
+//   session_edge              — emit was in opening 30m or pre-close window
+//   mp_snap                   — MP was headwind at emit; magnet pulled to SL
+//   follow_through_failed     — direction right, momentum died (default)
+_ensureCol('auto_label_sl_cause', 'TEXT');
 
 db.exec(`
   -- D1: prior-day + volume-profile levels, computed nightly per index
@@ -622,6 +630,7 @@ export function setAutoLabel(id, payload) {
     near_miss = null,
     trace = null,
     trail = null,
+    sl_cause = null,           // P3.Future.2: classified only when status='hit_sl'
   } = payload || {};
   db.prepare(`
     UPDATE ideas SET
@@ -645,7 +654,8 @@ export function setAutoLabel(id, payload) {
       auto_label_trace_json     = ?,
       auto_label_trail_status   = ?,
       auto_label_trail_at       = ?,
-      auto_label_trail_price    = ?
+      auto_label_trail_price    = ?,
+      auto_label_sl_cause       = ?
     WHERE id = ?
   `).run(
     status, entered_at, outcome_at, new Date().toISOString(), entry_price, exit_price, error,
@@ -654,9 +664,30 @@ export function setAutoLabel(id, payload) {
     near_miss ? 1 : (near_miss === false ? 0 : null),
     trace ? JSON.stringify(trace) : null,
     trail?.status ?? null, trail?.at ?? null, trail?.price ?? null,
+    sl_cause,
     id
   );
   return getIdea(id);
+}
+
+// P3.Future.2: aggregate SL causes over a window for the dashboard tile.
+// Returns rows ordered by count desc; excludes NULL causes (open ideas
+// and non-SL outcomes).
+export function slCauseSummary({ hours = 168, limit = 10 } = {}) {
+  const cutoff = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  return db.prepare(
+    `SELECT auto_label_sl_cause AS cause, COUNT(*) AS n,
+            ROUND(AVG(auto_label_max_favor_pct), 1) AS avg_mfe,
+            ROUND(AVG(auto_label_max_adverse_pct), 1) AS avg_mae,
+            ROUND(AVG(auto_label_bars_to_outcome), 1) AS avg_bars
+     FROM ideas
+     WHERE auto_label_status = 'hit_sl'
+       AND auto_label_sl_cause IS NOT NULL
+       AND created_at >= ?
+     GROUP BY cause
+     ORDER BY n DESC
+     LIMIT ?`
+  ).all(cutoff, limit);
 }
 
 export function markTimestopNotified(id) {

@@ -86,7 +86,84 @@ export async function runAutoLabel(idea) {
   } catch (err) {
     trail = { status: null, at: null, price: null, error: err.message };
   }
-  return { ...core, trail };
+  // P3.Future.2: classify SL cause-of-death (only when terminal was hit_sl).
+  // Best-effort — failure just leaves sl_cause null.
+  let sl_cause = null;
+  if (core.status === 'hit_sl') {
+    try { sl_cause = await classifySlCause(idea, core); }
+    catch (err) { /* keep null; classification is diagnostic, not authoritative */ }
+  }
+  return { ...core, trail, sl_cause };
+}
+
+// P3.Future.2: Cause-of-death classifier. Priority-ordered rules — first
+// match wins. The categories are what a trader would actually name post-mortem:
+//
+//   thesis_invalidated_pre_sl — The entry FVG/OB flipped to filled/broken
+//     BEFORE terminal SL. Setup died; we rode a dead thesis to stop.
+//     (This is what P3.V2.3's watcher now prevents in-flight.)
+//   noise_stop                — MFE < 3% AND MAE reached inside 5 bars.
+//     Stop was too tight for regime volatility; a normal wiggle killed us.
+//   session_edge              — Emit landed inside a historically-hostile
+//     window (opening 30m or pre-close 45m). Session microstructure was the
+//     dominant risk, not the setup itself. (P3.V2.4 now blocks these.)
+//   mp_snap                   — Max Pain was HEADWIND at emit and outcome
+//     took long enough (>= 5 bars) to rule out noise. The MP magnet won.
+//   follow_through_failed     — Default. Direction was right initially but
+//     momentum died — the least actionable category, and the hardest to fix.
+async function classifySlCause(idea, result) {
+  const ec = idea.entry_context || (idea.entry_context_json ? (() => { try { return JSON.parse(idea.entry_context_json); } catch { return null; } })() : null);
+
+  // 1. thesis_invalidated_pre_sl — cheapest & most informative when it fires
+  if (ec?.fvg_id || ec?.ob_id) {
+    try {
+      const { getFvgZoneById, getOrderBlockById } = await import('./db.js');
+      const outcomeAt = result.outcome_at;
+      if (ec.fvg_id) {
+        const z = getFvgZoneById(ec.fvg_id);
+        if (z && ['filled', 'invalidated'].includes(z.status)) {
+          const zoneTerminalAt = z.filled_at || z.invalidated_at;
+          if (zoneTerminalAt && outcomeAt && zoneTerminalAt < outcomeAt) return 'thesis_invalidated_pre_sl';
+        }
+      }
+      if (ec.ob_id) {
+        const z = getOrderBlockById(ec.ob_id);
+        if (z && z.status === 'broken' && z.broken_at && outcomeAt && z.broken_at < outcomeAt) {
+          return 'thesis_invalidated_pre_sl';
+        }
+      }
+    } catch { /* fall through to next rule */ }
+  }
+
+  // 2. noise_stop — mechanical (SL too tight for regime)
+  const mfe = result.max_favor_pct;
+  const bars = result.bars_to_outcome;
+  if (mfe != null && bars != null && mfe < 3 && bars < 5) return 'noise_stop';
+
+  // 3. session_edge — resolve emit's IST hour+minute from ist_time (stored UTC)
+  //    Opening: IST 09:15-09:45. Pre-close: IST 14:45-15:30.
+  const istIso = idea.ist_time || idea.created_at;
+  if (istIso) {
+    // ist_time is stored as UTC ISO; convert to IST minutes-since-midnight.
+    const utc = new Date(istIso);
+    if (!isNaN(utc.getTime())) {
+      const istMin = ((utc.getUTCHours() * 60 + utc.getUTCMinutes()) + 5 * 60 + 30) % (24 * 60);
+      const OPEN_START = 9 * 60 + 15, OPEN_END = 9 * 60 + 45;
+      const PRE_START = 14 * 60 + 45, PRE_END = 15 * 60 + 30;
+      if ((istMin >= OPEN_START && istMin < OPEN_END) ||
+          (istMin >= PRE_START && istMin < PRE_END)) {
+        return 'session_edge';
+      }
+    }
+  }
+
+  // 4. mp_snap — MP magnet against + outcome slow enough to rule out noise
+  if (idea.max_pain_bias === 'headwind' && bars != null && bars >= 5) {
+    return 'mp_snap';
+  }
+
+  // 5. default — right direction, momentum died
+  return 'follow_through_failed';
 }
 
 // Core walker — captures full bar-walk analytics in one pass.

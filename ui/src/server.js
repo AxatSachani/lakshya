@@ -36,6 +36,7 @@ import {
   getDailyLevels, listFvgZones, listOrderBlocks,
   getMaxPainHistory, getBreadthHistory, listActiveWatchlist,
   getFvgZoneById, getOrderBlockById, markThesisInvalidated,
+  slCauseSummary,
 } from './db.js';
 import { runAutoLabel } from './auto_label.js';
 import { buildArchiveRouter } from './archive_api.js';
@@ -738,6 +739,16 @@ app.get('/api/order-blocks/:symbol', (req, res) => {
     const timeframe = req.query.tf || null;
     const status = req.query.status ? String(req.query.status).split(',') : ['active'];
     res.json({ ok: true, data: listOrderBlocks(symbol, { timeframe, status }) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// P3.Future.2: SL cause-of-death distribution. Powers the dashboard tile
+// that shows which failure modes are hurting most, so tuning decisions
+// come from data instead of intuition. Default window: 7 days.
+app.get('/api/sl-causes', (req, res) => {
+  try {
+    const hours = Number(req.query.hours || 168);
+    res.json({ ok: true, hours, data: slCauseSummary({ hours, limit: 10 }) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 

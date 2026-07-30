@@ -46,7 +46,19 @@ export const market = {
     api.get<{ ok: boolean; data: OiFlowSnapshot | null }>(`/api/oi-flow/${encodeURIComponent(u)}`),
   v2Signals: (u: string) =>
     api.get<{ ok: boolean; data: V2SignalsSummary }>(`/api/v2-signals/${encodeURIComponent(u)}`),
+
+  // P3.Future.2: SL cause-of-death distribution for the losses tile.
+  slCauses: (hours = 168) =>
+    api.get<{ ok: boolean; hours: number; data: SlCauseRow[] }>(`/api/sl-causes?hours=${hours}`),
 };
+
+export interface SlCauseRow {
+  cause: 'noise_stop' | 'thesis_invalidated_pre_sl' | 'session_edge' | 'mp_snap' | 'follow_through_failed' | string;
+  n: number;
+  avg_mfe: number | null;
+  avg_mae: number | null;
+  avg_bars: number | null;
+}
 
 // ── Anticipation-engine response types ─────────────────
 export interface DailyLevels {
