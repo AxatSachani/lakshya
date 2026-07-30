@@ -1131,28 +1131,43 @@ function fmtDate(d) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.
 const _candleCache = new Map(); // key = `${u}|${tf}|${cash}`, val = { at, data }
 const CANDLE_TTL_MS = 30_000;
 
+// Chart 5: /api/candles now accepts ?before=<unix_ts>&days=<n> for
+// paginated back-loading. Without params, returns the recent window
+// (previous behavior). With ?before, returns bars strictly older than
+// that timestamp for the next `days` days.
 app.get('/api/candles/:u', async (req, res) => {
   const u = req.params.u.toUpperCase();
   const tf = req.query.tf || '5';
   const useFut = req.query.cash !== '1' && ['NIFTY','BANKNIFTY','SENSEX'].includes(u);
   const interval = TF_TO_INTERVAL[tf];
   if (!interval) return res.status(400).json({ error: 'bad tf' });
-  const cacheKey = `${u}|${tf}|${useFut ? 'fut' : 'cash'}`;
+  const beforeParam = req.query.before ? Number(req.query.before) : null;
+  const daysParam = req.query.days ? Math.max(1, Math.min(60, Number(req.query.days))) : null;
+  const paginated = beforeParam != null;
+  const cacheKey = paginated
+    ? `${u}|${tf}|${useFut ? 'fut' : 'cash'}|<${beforeParam}|${daysParam ?? 'auto'}`
+    : `${u}|${tf}|${useFut ? 'fut' : 'cash'}`;
   const cached = _candleCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < CANDLE_TTL_MS) return res.json(cached.data);
+  // Paginated windows are historical (immutable) so cache aggressively.
+  const ttl = paginated ? 6 * 3600_000 : CANDLE_TTL_MS;
+  if (cached && Date.now() - cached.at < ttl) return res.json(cached.data);
   try {
     const { client, instruments } = await angelLoaded();
     let inst, instLabel = u;
     if (useFut) {
       inst = await instruments.findNearestFuture(u);
       if (inst) instLabel = inst.symbol;
-      else inst = await instruments.findIndex(u);   // fallback
+      else inst = await instruments.findIndex(u);
     } else {
       inst = await instruments.findIndex(u);
     }
     if (!inst) return res.status(404).json({ error: `instrument ${u} not found` });
-    const todate = new Date();
-    const fromdate = new Date(todate.getTime() - (tf === 'D' ? 180 : 5) * 24 * 3600 * 1000);
+    // Default lookback window: 5 days for intraday, 180 for daily.
+    // With ?before + ?days, fetch [before − days, before).
+    const defaultDays = tf === 'D' ? 180 : 5;
+    const spanDays = daysParam ?? defaultDays;
+    const todate = paginated ? new Date(beforeParam * 1000) : new Date();
+    const fromdate = new Date(todate.getTime() - spanDays * 24 * 3600 * 1000);
     const candles = await client.getCandles({
       exchange: inst.exch_seg,
       symboltoken: String(inst.token),

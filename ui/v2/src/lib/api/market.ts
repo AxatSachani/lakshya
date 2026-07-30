@@ -15,8 +15,13 @@ export const market = {
   bias: () => api.get<BiasSnapshot>('/api/bias'),
   ideas: (status?: string) => api.get<IdeasResp>(`/api/ideas${status ? `?status=${status}` : ''}`),
   today: () => api.get<TodayCounts>('/api/today'),
-  candles: (u: string, tf: string = '5', cash = false) =>
-    api.get<CandleResp>(`/api/candles/${encodeURIComponent(u)}?tf=${tf}${cash ? '&cash=1' : ''}`),
+  candles: (u: string, tf: string = '5', cash = false, opts: { before?: number; days?: number } = {}) => {
+    const qs = new URLSearchParams({ tf });
+    if (cash) qs.set('cash', '1');
+    if (opts.before != null) qs.set('before', String(opts.before));
+    if (opts.days != null) qs.set('days', String(opts.days));
+    return api.get<CandleResp>(`/api/candles/${encodeURIComponent(u)}?${qs}`);
+  },
   stocks: (u: string) => api.get<StocksResp>(`/api/index/${encodeURIComponent(u)}/stocks`),
   breadth: () => api.get<BreadthResp>('/api/breadth'),
   chain: (u: string) => api.get<ChainResp>(`/api/chain/${encodeURIComponent(u)}`),
