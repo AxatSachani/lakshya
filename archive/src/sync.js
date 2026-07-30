@@ -36,6 +36,7 @@ const UPSERT_SQL = `
     auto_label_trail_status, auto_label_trail_at, auto_label_trail_price,
     partial_book_notified_at, exit_reason,
     telegram_first_message_id, telegram_first_chat_id,
+    auto_label_sl_cause,
     updated_at
   ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
@@ -50,6 +51,7 @@ const UPSERT_SQL = `
     $48, $49, $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $60, $61,
     $62, $63,
     $64, $65,
+    $66,
     now()
   )
   ON CONFLICT (id) DO UPDATE SET
@@ -90,6 +92,7 @@ const UPSERT_SQL = `
     exit_reason                = COALESCE(EXCLUDED.exit_reason, ideas.exit_reason),
     telegram_first_message_id  = COALESCE(ideas.telegram_first_message_id, EXCLUDED.telegram_first_message_id),
     telegram_first_chat_id     = COALESCE(ideas.telegram_first_chat_id,    EXCLUDED.telegram_first_chat_id),
+    auto_label_sl_cause        = COALESCE(EXCLUDED.auto_label_sl_cause,    ideas.auto_label_sl_cause),
     updated_at = now()
   RETURNING (xmax = 0) AS inserted
 `;
@@ -115,6 +118,7 @@ function rowToParams(r) {
     r.auto_label_trail_status, r.auto_label_trail_at, r.auto_label_trail_price,
     r.partial_book_notified_at, r.exit_reason,
     r.telegram_first_message_id, r.telegram_first_chat_id,
+    r.auto_label_sl_cause,
   ];
 }
 

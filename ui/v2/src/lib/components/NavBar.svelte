@@ -13,7 +13,8 @@
     { href: '/positions', label: 'Positions' },
     { href: '/index/nifty', label: 'NIFTY' },
     { href: '/index/banknifty', label: 'BANKNIFTY' },
-    { href: '/index/sensex', label: 'SENSEX' }
+    { href: '/index/sensex', label: 'SENSEX' },
+    { href: '/history', label: 'History' }
   ];
 
   let path = $derived($page.url.pathname.replace(base, '') || '/');

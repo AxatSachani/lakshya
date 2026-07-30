@@ -50,7 +50,56 @@ export const market = {
   // P3.Future.2: SL cause-of-death distribution for the losses tile.
   slCauses: (hours = 168) =>
     api.get<{ ok: boolean; hours: number; data: SlCauseRow[] }>(`/api/sl-causes?hours=${hours}`),
+
+  // P3.Future.3: history-tab archive endpoints. Powered by Postgres via
+  // buildArchiveRouter — same shape the legacy /history.html called.
+  archiveIdeas: (q: ArchiveQuery) =>
+    api.get<{ ideas: import('./types').Idea[]; count: number }>(`/api/archive/ideas?${archiveQueryString(q)}`),
+  archiveSummary: (q: ArchiveQuery) =>
+    api.get<ArchiveSummary>(`/api/archive/summary?${archiveQueryString(q)}`),
 };
+
+export interface ArchiveQuery {
+  from?: string;                    // YYYY-MM-DD
+  to?: string;                      // YYYY-MM-DD
+  status?: string[];                // ['open','followed',...]
+  symbol?: string;                  // 'NIFTY' | 'BANKNIFTY' | 'SENSEX' partial match
+  trade?: 'CE_buy' | 'PE_buy';
+  confidence?: string[];            // ['High','Medium','Low']
+  excludeToday?: boolean;
+  limit?: number;
+}
+
+function archiveQueryString(q: ArchiveQuery): string {
+  const parts: string[] = [];
+  if (q.from) parts.push(`from=${encodeURIComponent(q.from)}`);
+  if (q.to)   parts.push(`to=${encodeURIComponent(q.to)}`);
+  if (q.status?.length) parts.push(`status=${encodeURIComponent(q.status.join(','))}`);
+  if (q.symbol) parts.push(`symbol=${encodeURIComponent(q.symbol)}`);
+  if (q.trade)  parts.push(`trade=${encodeURIComponent(q.trade)}`);
+  if (q.confidence?.length) parts.push(`confidence=${encodeURIComponent(q.confidence.join(','))}`);
+  if (q.excludeToday) parts.push(`excludeToday=1`);
+  if (q.limit) parts.push(`limit=${q.limit}`);
+  return parts.join('&');
+}
+
+export interface ArchiveSummary {
+  total: number;
+  followed: number; dismissed: number; open: number;
+  hit_t1: number; hit_t2: number; hit_stop: number;
+  wins: number; losses: number; win_rate_pct: number | null;
+  // Auto-label section
+  auto_labelled: number;
+  auto_hit_t1: number; auto_hit_t2: number; auto_hit_sl: number;
+  auto_expired: number; auto_never_triggered: number;
+  auto_wins: number; auto_losses: number; auto_win_rate_pct: number | null;
+  avg_mfe_pct: number | null; avg_mae_pct: number | null;
+  near_misses: number;
+  avg_win_minutes: number | null; avg_loss_minutes: number | null;
+  t2_capture_pct: number | null;
+  trail_would_have_won: number; trail_would_have_lost: number;
+  by_symbol: Array<{ symbol: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null; avg_mae: number | null }>;
+}
 
 export interface SlCauseRow {
   cause: 'noise_stop' | 'thesis_invalidated_pre_sl' | 'session_edge' | 'mp_snap' | 'follow_through_failed' | string;

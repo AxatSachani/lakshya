@@ -87,7 +87,7 @@
     {/if}
   </button>
 
-  <a href="/history.html" target="_blank" rel="noopener noreferrer" class="btn text-xs" title="View archived ideas (opens in new tab)">History ↗</a>
+  <a href="/history" class="btn text-xs" title="View archived ideas">History</a>
 
   {#if toast}
     <span class="text-[11px] text-accent-info ml-2">{toast}</span>

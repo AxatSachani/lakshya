@@ -1857,12 +1857,10 @@ app.post('/api/ideas/:id/qty', (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// P3.V1.4: V2 SPA is the ONLY dashboard. Legacy static dashboard retired —
-// the ui/public/index.html source moved to ui/legacy/ (kept for reference,
-// not served). history.html still ships from ui/legacy/ under the same URL
-// (/history.html) until it's ported into a V2 route; see P3.Future task.
+// P3.V1.4: V2 SPA is the ONLY dashboard. P3.Future.3: /history.html retired —
+// ported to the SPA route /history. Old bookmarks redirect for one release,
+// then the redirect can be removed.
 const V2_DIR = join(__dirname, '..', 'v2', 'build');
-const LEGACY_DIR = join(__dirname, '..', 'legacy');
 
 if (existsSync(V2_DIR)) {
   // Hashed assets under /_app/immutable/ — cache forever; everything else 1h.
@@ -1879,16 +1877,8 @@ if (existsSync(V2_DIR)) {
     },
   }));
 
-  // Transitional: /history.html (legacy archive view) served from ui/legacy/.
-  // TODO(P3.Future): port to a V2 route and drop this handler.
-  if (existsSync(join(LEGACY_DIR, 'history.html'))) {
-    app.get('/history.html', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-store');
-      res.sendFile(join(LEGACY_DIR, 'history.html'));
-    });
-  }
-
-  // Legacy bookmark redirect: /v2/... → /...
+  // Legacy bookmark redirects: /v2/... → /..., /history.html → /history
+  app.get('/history.html', (_req, res) => res.redirect(301, '/history'));
   app.get(/^\/v2(\/.*)?$/, (req, res) => {
     const tail = req.params[0] || '/';
     res.redirect(301, tail);
@@ -1896,7 +1886,7 @@ if (existsSync(V2_DIR)) {
 
   // SPA fallback (must be LAST — after every /api/* handler above).
   // Match anything that isn't an /api path so client-side routes resolve.
-  app.get(/^\/(?!api\/|history\.html).*$/, (_req, res) => {
+  app.get(/^\/(?!api\/).*$/, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(join(V2_DIR, 'index.html'));
   });
