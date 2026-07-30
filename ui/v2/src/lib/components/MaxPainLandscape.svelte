@@ -2,13 +2,14 @@
   import { onMount, onDestroy } from 'svelte';
   import { market } from '$lib/api/market';
   import { spots } from '$lib/stores/feed';
+  import { visibleInterval } from '$lib/stores/pageVisible';
   import type { ChainResp, Underlying } from '$lib/api/types';
 
   let { underlying }: { underlying: Underlying } = $props();
 
   let data = $state<ChainResp | null>(null);
   let err = $state<string | null>(null);
-  let pollTimer: ReturnType<typeof setInterval>;
+  let stopPoll: (() => void) | null = null;
 
   let tick = $derived($spots[underlying]);
   let spot = $derived(tick?.ltp ?? data?.spot ?? null);
@@ -18,8 +19,8 @@
     try { data = await market.chain(underlying); err = null; }
     catch (e) { err = (e as Error).message; }
   }
-  onMount(() => { load(); pollTimer = setInterval(load, 60_000); });
-  onDestroy(() => clearInterval(pollTimer));
+  onMount(() => { load(); stopPoll = visibleInterval(load, 60_000); });
+  onDestroy(() => { stopPoll?.(); });
   $effect(() => { void underlying; load(); });
 
   // For each candidate expiry-settlement price, compute total writer payout.

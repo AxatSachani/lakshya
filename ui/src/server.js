@@ -1047,16 +1047,30 @@ app.post('/api/ideas/:id/send-telegram', async (req, res) => {
 
 // Option chain (cached 25s)
 const chainCache = new Map();
+// 2026-07-30: chain cache 25s → 8s so client polls at 5s feel real-time.
+// In-flight coalescing (single-flight): if a build is already running when
+// another request arrives, the newcomer awaits the same promise instead of
+// triggering a second Angel round-trip.
+const CHAIN_TTL_MS = 8_000;
+const _chainInFlight = new Map(); // underlying → Promise<data>
 app.get('/api/chain/:u', async (req, res) => {
   const u = req.params.u.toUpperCase();
   if (!['NIFTY', 'BANKNIFTY', 'SENSEX'].includes(u)) return res.status(400).json({ error: 'unsupported' });
   try {
     const ent = chainCache.get(u);
-    if (ent && Date.now() - ent.at < 25000) return res.json(ent.data);
-    const { chain } = await angelLoaded();
-    const data = await chain.buildChain({ underlying: u, strikeWindow: 12 });
-    if (!data?.spot || data.spot <= 0) throw new Error(`chain build returned no spot for ${u}`);
-    chainCache.set(u, { at: Date.now(), data });
+    if (ent && Date.now() - ent.at < CHAIN_TTL_MS) return res.json(ent.data);
+    let p = _chainInFlight.get(u);
+    if (!p) {
+      p = (async () => {
+        const { chain } = await angelLoaded();
+        const data = await chain.buildChain({ underlying: u, strikeWindow: 12 });
+        if (!data?.spot || data.spot <= 0) throw new Error(`chain build returned no spot for ${u}`);
+        chainCache.set(u, { at: Date.now(), data });
+        return data;
+      })().finally(() => _chainInFlight.delete(u));
+      _chainInFlight.set(u, p);
+    }
+    const data = await p;
     res.json(data);
   } catch (e) {
     chainCache.delete(u);

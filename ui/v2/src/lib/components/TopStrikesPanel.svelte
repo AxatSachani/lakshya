@@ -2,12 +2,13 @@
   import { onMount, onDestroy } from 'svelte';
   import { market } from '$lib/api/market';
   import { spots } from '$lib/stores/feed';
+  import { visibleInterval } from '$lib/stores/pageVisible';
   import type { ChainResp, ChainRow, Underlying } from '$lib/api/types';
 
   let { underlying }: { underlying: Underlying } = $props();
 
   let data = $state<ChainResp | null>(null);
-  let pollTimer: ReturnType<typeof setInterval>;
+  let stopPoll: (() => void) | null = null;
 
   let tick = $derived($spots[underlying]);
   let spot = $derived(tick?.ltp ?? data?.spot ?? null);
@@ -15,8 +16,8 @@
   async function load() {
     try { data = await market.chain(underlying); } catch {}
   }
-  onMount(() => { load(); pollTimer = setInterval(load, 60_000); });
-  onDestroy(() => clearInterval(pollTimer));
+  onMount(() => { load(); stopPoll = visibleInterval(load, 60_000); });
+  onDestroy(() => { stopPoll?.(); });
   $effect(() => { void underlying; load(); });
 
   type RankedRow = { strike: number; value: number; ltp: number | null; distFromSpot: number | null };

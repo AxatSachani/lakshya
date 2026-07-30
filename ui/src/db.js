@@ -311,6 +311,23 @@ db.exec(`
     reasons_json TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_oif_symbol_ts ON oi_flow_history(symbol, ts DESC);
+
+  -- 2026-07-30: Angel's getQuote FULL doesn't return netChangeOpnInterest,
+  -- so we snapshot per-strike opening OI here at the first chain build of
+  -- each trading day. oiChange for the day = currentOI - opening_oi.
+  -- Powers: Top CE/PE Change columns, OI-flow score, OI-flip watcher.
+  CREATE TABLE IF NOT EXISTS oi_snapshot (
+    underlying     TEXT NOT NULL,      -- 'NIFTY' | 'BANKNIFTY' | 'SENSEX'
+    trade_date     TEXT NOT NULL,      -- IST YYYY-MM-DD
+    expiry         TEXT NOT NULL,      -- e.g. '31JUL2026'
+    strike         INTEGER NOT NULL,
+    option_type    TEXT NOT NULL,      -- 'CE' | 'PE'
+    opening_oi     INTEGER NOT NULL,
+    captured_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (underlying, trade_date, expiry, strike, option_type)
+  );
+  CREATE INDEX IF NOT EXISTS idx_oi_snap_lookup
+    ON oi_snapshot(underlying, trade_date, expiry);
 `);
 
 // ── D8: retention (idempotent — call on scanner boot or from cron) ──
@@ -528,6 +545,44 @@ export function recentOiFlow(symbol, limit = 3) {
 }
 export function markOiFlipNotified(id) {
   db.prepare(`UPDATE ideas SET oi_flip_notified_at = ? WHERE id = ?`).run(new Date().toISOString(), id);
+}
+
+// 2026-07-30: OI-snapshot helpers.
+// Semantics:
+//   getOpeningOiMap → returns Map(`${strike}-${optionType}` → opening_oi)
+//                     for one (underlying, trade_date, expiry) so buildChain
+//                     can compute oiChange per leg without N round-trips.
+//   saveOpeningOiIfAbsent → INSERT OR IGNORE per leg; primary key skips
+//                           existing rows so the FIRST chain build of the
+//                           day captures the opening OI and subsequent
+//                           builds only compute deltas.
+const _selOpeningOi = db.prepare(
+  `SELECT strike, option_type, opening_oi FROM oi_snapshot
+    WHERE underlying = ? AND trade_date = ? AND expiry = ?`
+);
+const _insOpeningOi = db.prepare(
+  `INSERT OR IGNORE INTO oi_snapshot (underlying, trade_date, expiry, strike, option_type, opening_oi)
+   VALUES (?, ?, ?, ?, ?, ?)`
+);
+export function getOpeningOiMap(underlying, trade_date, expiry) {
+  const rows = _selOpeningOi.all(underlying, trade_date, expiry);
+  const m = new Map();
+  for (const r of rows) m.set(`${r.strike}-${r.option_type}`, r.opening_oi);
+  return m;
+}
+export function saveOpeningOiIfAbsent(underlying, trade_date, expiry, legs) {
+  // legs: [{ strike, optionType, oi }]. node:sqlite doesn't expose the
+  // better-sqlite3 `db.transaction()` helper, so we just loop the prepared
+  // statement. INSERT OR IGNORE keeps it idempotent.
+  for (const r of legs) {
+    if (r.oi == null || !Number.isFinite(r.oi)) continue;
+    _insOpeningOi.run(underlying, trade_date, expiry, r.strike, r.optionType, Math.round(r.oi));
+  }
+}
+// Prune: keep last 7 trading days of snapshots.
+export function pruneOiSnapshots(daysToKeep = 7) {
+  const cutoff = new Date(Date.now() - daysToKeep * 86400 * 1000).toISOString().slice(0, 10);
+  db.prepare(`DELETE FROM oi_snapshot WHERE trade_date < ?`).run(cutoff);
 }
 
 // ── P3.V1.1: emit-state + suppression audit ────────────────────────────────

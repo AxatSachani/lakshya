@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { market } from '$lib/api/market';
   import { spots } from '$lib/stores/feed';
+  import { visibleInterval } from '$lib/stores/pageVisible';
   import type { ChainResp, ChainRow, Underlying } from '$lib/api/types';
 
   let { underlying }: { underlying: Underlying } = $props();
@@ -9,7 +10,7 @@
   let data = $state<ChainResp | null>(null);
   let err = $state<string | null>(null);
   let mode: 'oi' | 'change' = $state('oi');
-  let pollTimer: ReturnType<typeof setInterval>;
+  let stopPoll: (() => void) | null = null;
 
   let tick = $derived($spots[underlying]);
   let atm = $derived(data?.atm ?? null);
@@ -19,8 +20,8 @@
     try { data = await market.chain(underlying); err = null; }
     catch (e) { err = (e as Error).message; }
   }
-  onMount(() => { load(); pollTimer = setInterval(load, 60_000); });
-  onDestroy(() => clearInterval(pollTimer));
+  onMount(() => { load(); stopPoll = visibleInterval(load, 60_000); });
+  onDestroy(() => { stopPoll?.(); });
   $effect(() => { void underlying; load(); });
 
   function valueOf(row: ChainRow, side: 'CE' | 'PE'): number {

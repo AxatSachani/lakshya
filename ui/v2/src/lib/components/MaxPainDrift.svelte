@@ -2,13 +2,14 @@
   import { onMount, onDestroy } from 'svelte';
   import { market, type MaxPainPoint } from '$lib/api/market';
   import { spots } from '$lib/stores/feed';
+  import { visibleInterval } from '$lib/stores/pageVisible';
   import type { Underlying } from '$lib/api/types';
 
   let { underlying }: { underlying: Underlying } = $props();
 
   let points = $state<MaxPainPoint[]>([]);
   let err = $state<string | null>(null);
-  let pollTimer: ReturnType<typeof setInterval>;
+  let stopPoll: (() => void) | null = null;
 
   async function load() {
     try {
@@ -17,8 +18,8 @@
       err = null;
     } catch (e) { err = (e as Error).message; }
   }
-  onMount(() => { load(); pollTimer = setInterval(load, 60_000); });
-  onDestroy(() => clearInterval(pollTimer));
+  onMount(() => { load(); stopPoll = visibleInterval(load, 60_000); });
+  onDestroy(() => { stopPoll?.(); });
   $effect(() => { void underlying; load(); });
 
   let tick = $derived($spots[underlying]);

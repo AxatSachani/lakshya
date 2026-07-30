@@ -3,13 +3,14 @@
   import { base } from '$app/paths';
   import { market } from '$lib/api/market';
   import { fmtNum, fmtCompact, fmtPct } from '$lib/format';
+  import { visibleInterval } from '$lib/stores/pageVisible';
   import type { ChainResp } from '$lib/api/types';
 
   let { underlying }: { underlying: string } = $props();
 
   let data: ChainResp | null = $state(null);
   let err = $state<string | null>(null);
-  let pollTimer: ReturnType<typeof setInterval>;
+  let stopPoll: (() => void) | null = null;
 
   async function load() {
     try {
@@ -20,8 +21,13 @@
     }
   }
 
-  onMount(() => { load(); pollTimer = setInterval(load, 25_000); });
-  onDestroy(() => clearInterval(pollTimer));
+  // 2026-07-30: 25s → 5s. Server caches for 8s and coalesces concurrent
+  // builds, so most polls hit the in-memory cache (~15ms). Feels real-time
+  // while adding no Angel load beyond the cache-refresh cadence.
+  // visibleInterval pauses polling when the tab is hidden — no wasted
+  // fetches for a chain the user isn't looking at.
+  onMount(() => { load(); stopPoll = visibleInterval(load, 5_000); });
+  onDestroy(() => { stopPoll?.(); });
   $effect(() => { void underlying; load(); });
 
   // Window the rows around ATM ±10 strikes for readability.

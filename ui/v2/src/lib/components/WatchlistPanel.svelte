@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { market, type WatchlistSignal } from '$lib/api/market';
+  import { visibleInterval } from '$lib/stores/pageVisible';
 
   let signals = $state<WatchlistSignal[]>([]);
   let err = $state<string | null>(null);
-  let pollTimer: ReturnType<typeof setInterval>;
+  let stopPoll: (() => void) | null = null;
 
   async function load() {
     try {
@@ -13,8 +14,8 @@
       err = null;
     } catch (e) { err = (e as Error).message; }
   }
-  onMount(() => { load(); pollTimer = setInterval(load, 30_000); });
-  onDestroy(() => clearInterval(pollTimer));
+  onMount(() => { load(); stopPoll = visibleInterval(load, 30_000); });
+  onDestroy(() => { stopPoll?.(); });
 
   function ago(iso: string): string {
     const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);

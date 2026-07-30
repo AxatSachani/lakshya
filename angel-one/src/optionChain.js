@@ -5,6 +5,13 @@
 import { findOptionsFor, nearestExpiry, findIndex } from './instruments.js';
 import { getQuote, getOptionGreeks, getLtp } from './client.js';
 import { greeksFromQuote, ttmYears } from './blackScholes.js';
+import { getOpeningOiMap, saveOpeningOiIfAbsent } from '../../ui/src/db.js';
+
+// IST trade-date accessor — snapshots key on the *IST* date, not machine local.
+function istTradeDate() {
+  const d = new Date(Date.now() + 5.5 * 3600 * 1000);
+  return d.toISOString().slice(0, 10);
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function chunk(arr, size) { const out = []; for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size)); return out; }
@@ -120,10 +127,39 @@ export async function buildChain({ underlying, expiry, strikeWindow = 20 }) {
       low: q.low,
       close: q.close,
       oi: q.opnInterest,
-      oiChange: q.netChangeOpnInterest,
+      // oiChange is computed below from the opening-OI snapshot — Angel
+      // doesn't include netChangeOpnInterest in getQuote FULL responses.
+      oiChange: null,
       volume: q.tradeVolume,
       delta, theta, vega, gamma, iv,
     };
+  }
+
+  // 2026-07-30: Compute today's OI change from the opening-OI snapshot.
+  // Missing-key rows are captured here (opening for the day) so tomorrow's
+  // first build has a reference. Result: every leg has a real signed
+  // integer oiChange = currentOI − openingOI.
+  const tradeDate = istTradeDate();
+  const openingMap = getOpeningOiMap(underlying, tradeDate, exp);
+  const legsForSnapshot = [];
+  for (const row of byStrike.values()) {
+    for (const side of ['CE', 'PE']) {
+      const leg = row[side];
+      if (!leg || leg.oi == null) continue;
+      const key = `${row.strike}-${side}`;
+      const opening = openingMap.get(key);
+      if (opening == null) {
+        // First seen this day — record as opening.
+        legsForSnapshot.push({ strike: row.strike, optionType: side, oi: leg.oi });
+        leg.oiChange = 0;
+      } else {
+        leg.oiChange = leg.oi - opening;
+      }
+    }
+  }
+  if (legsForSnapshot.length) {
+    try { saveOpeningOiIfAbsent(underlying, tradeDate, exp, legsForSnapshot); }
+    catch (e) { process.stderr.write(`[chain] oi_snapshot save failed for ${underlying}: ${e.message}\n`); }
   }
   if (bsFallbackCount > 0) {
     // M4 audit fix: log only once per underlying per 15 min — SENSEX always

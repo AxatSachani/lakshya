@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { market, type TapeSnapshot, type OiFlowSnapshot, type V2SignalsSummary } from '$lib/api/market';
+  import { visibleInterval } from '$lib/stores/pageVisible';
   import type { Underlying } from '$lib/api/types';
 
   let { underlying }: { underlying: Underlying } = $props();
@@ -9,7 +10,7 @@
   let oi = $state<OiFlowSnapshot | null>(null);
   let sig = $state<V2SignalsSummary | null>(null);
   let err = $state<string | null>(null);
-  let pollTimer: ReturnType<typeof setInterval>;
+  let stopPoll: (() => void) | null = null;
 
   async function load() {
     try {
@@ -24,8 +25,8 @@
       err = null;
     } catch (e) { err = (e as Error).message; }
   }
-  onMount(() => { load(); pollTimer = setInterval(load, 30_000); });
-  onDestroy(() => clearInterval(pollTimer));
+  onMount(() => { load(); stopPoll = visibleInterval(load, 30_000); });
+  onDestroy(() => { stopPoll?.(); });
   $effect(() => { void underlying; load(); });
 
   const dirTone = (d?: string | null) =>
