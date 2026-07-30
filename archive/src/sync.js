@@ -37,6 +37,10 @@ const UPSERT_SQL = `
     partial_book_notified_at, exit_reason,
     telegram_first_message_id, telegram_first_chat_id,
     auto_label_sl_cause,
+    -- v11: V2 anticipation-engine metadata + P4A watcher stamp
+    engine_version, watchlist_signal_id, entry_context,
+    thesis_invalidated_at, thesis_invalidated_reason,
+    oi_flip_notified_at,
     updated_at
   ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
@@ -52,6 +56,7 @@ const UPSERT_SQL = `
     $62, $63,
     $64, $65,
     $66,
+    $67, $68, $69, $70, $71, $72,
     now()
   )
   ON CONFLICT (id) DO UPDATE SET
@@ -93,6 +98,12 @@ const UPSERT_SQL = `
     telegram_first_message_id  = COALESCE(ideas.telegram_first_message_id, EXCLUDED.telegram_first_message_id),
     telegram_first_chat_id     = COALESCE(ideas.telegram_first_chat_id,    EXCLUDED.telegram_first_chat_id),
     auto_label_sl_cause        = COALESCE(EXCLUDED.auto_label_sl_cause,    ideas.auto_label_sl_cause),
+    engine_version             = COALESCE(EXCLUDED.engine_version,         ideas.engine_version),
+    watchlist_signal_id        = COALESCE(EXCLUDED.watchlist_signal_id,    ideas.watchlist_signal_id),
+    entry_context              = COALESCE(EXCLUDED.entry_context,          ideas.entry_context),
+    thesis_invalidated_at      = COALESCE(EXCLUDED.thesis_invalidated_at,  ideas.thesis_invalidated_at),
+    thesis_invalidated_reason  = COALESCE(EXCLUDED.thesis_invalidated_reason, ideas.thesis_invalidated_reason),
+    oi_flip_notified_at        = GREATEST(ideas.oi_flip_notified_at, EXCLUDED.oi_flip_notified_at),
     updated_at = now()
   RETURNING (xmax = 0) AS inserted
 `;
@@ -119,6 +130,13 @@ function rowToParams(r) {
     r.partial_book_notified_at, r.exit_reason,
     r.telegram_first_message_id, r.telegram_first_chat_id,
     r.auto_label_sl_cause,
+    // v11: V2 anticipation-engine metadata
+    r.engine_version,
+    r.watchlist_signal_id,
+    asJSONB(r.entry_context_json),   // SQLite name has _json suffix; Postgres column is 'entry_context'
+    r.thesis_invalidated_at,
+    r.thesis_invalidated_reason,
+    r.oi_flip_notified_at,
   ];
 }
 

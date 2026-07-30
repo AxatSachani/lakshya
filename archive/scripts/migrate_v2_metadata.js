@@ -1,0 +1,21 @@
+// One-shot migration: apply 011_v2_metadata.sql.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { pool } from '../src/pool.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const sqlPath = join(__dirname, '..', 'migrations', '011_v2_metadata.sql');
+const sql = readFileSync(sqlPath, 'utf8');
+
+try {
+  await pool.query(sql);
+  const v = await pool.query(`SELECT version, note, applied_at FROM schema_version ORDER BY version`);
+  console.log('✓ migration 011 applied');
+  for (const row of v.rows) console.log(`  v${row.version} — ${row.note}`);
+} catch (e) {
+  console.error('✗ migration failed:', e.message);
+  process.exit(1);
+} finally {
+  await pool.end();
+}
