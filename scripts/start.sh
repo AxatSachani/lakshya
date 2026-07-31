@@ -18,6 +18,16 @@
 
 set -euo pipefail
 
+# ── env cleanup ───────────────────────────────────────────────────
+# npm 10+ dropped the `python` config key (used by legacy node-gyp).
+# If the user's shell exports npm_config_python (common on macOS dev boxes
+# with a Python-pinned node-gyp), every npm invocation prints a deprecation
+# warning that clutters our build output. We don't build native modules in
+# this project, so unset it locally for this script run only. If node-gyp
+# work IS needed for a specific package, the modern replacement is the
+# NODE_GYP_FORCE_PYTHON env var.
+unset npm_config_python NPM_CONFIG_PYTHON 2>/dev/null || true
+
 # ── paths & config ────────────────────────────────────────────────
 PROJECT_ROOT="/Users/akshatsachani/Projects/trading-flow"
 LAUNCHD_DIR="$HOME/Library/LaunchAgents"

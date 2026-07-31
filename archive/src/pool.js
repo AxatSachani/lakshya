@@ -13,6 +13,15 @@ if (!process.env.DATABASE_URL) {
   throw new Error('DATABASE_URL missing — check archive/.env');
 }
 
+// Deserialize numeric/bigint OIDs as native JS numbers rather than strings.
+// Without this, the history UI's IdeaTile crashes on .toFixed() because pg's
+// default is to return NUMERIC (1700) and INT8 (20) as strings to preserve
+// precision. Our idea prices/greeks/percentages fit in a Number safely
+// (max ~1e5 with 2-4 decimals). If we ever store financial precision above
+// 2^53, revisit — but for options premia and Greeks we are nowhere close.
+pg.types.setTypeParser(1700, (v) => (v == null ? null : parseFloat(v))); // NUMERIC/DECIMAL
+pg.types.setTypeParser(20,   (v) => (v == null ? null : parseInt(v, 10))); // INT8/BIGINT
+
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   max: 5,

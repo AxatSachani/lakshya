@@ -37,7 +37,8 @@
   ];
 
   // ─────────── Chart handles ───────────
-  let el: HTMLDivElement;
+  // bind:this target — Svelte 5 requires $state so updates are reactive
+  let el: HTMLDivElement | undefined = $state();
   let chart: IChartApi | null = null;
   let candleSeries: ISeriesApi<'Candlestick'> | null = null;
   let ema9Series:   ISeriesApi<'Line'> | null = null;
