@@ -247,7 +247,10 @@
   }
 </script>
 
-<div class="card card-pad">
+<!-- flex column so the inner list can flex-1 and fill whatever vertical
+     space the parent grid cell allocates (dashboard stretches this card
+     to match the taller left column). -->
+<div class="card card-pad flex flex-col h-full min-h-0">
   <div class="flex items-center justify-between mb-2">
     <div class="text-xs uppercase tracking-wider text-ink-muted">Open Ideas</div>
     <div class="flex items-center gap-2 text-[10px]">
@@ -317,7 +320,7 @@
       <button class="ml-1 text-accent-info hover:underline" onclick={clearLevels}>show all</button>
     </div>
   {:else}
-    <div class="space-y-3 max-h-[640px] overflow-y-auto pr-1">
+    <div class="space-y-3 flex-1 min-h-0 overflow-y-auto pr-1">
       {#each visibleIdeas as idea (idea.id)}
         {@const ce = isCe(idea)}
         {@const sym = shortSym(idea.symbol)}

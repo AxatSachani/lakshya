@@ -154,24 +154,20 @@
        the navbar swaps in the live ticker strip. -->
   <div bind:this={sentinelEl} aria-hidden="true" class="h-px"></div>
 
-  <!-- Middle row: 2:1 split — Sectors+Breadth on the left (col-span-2)
-       matches the natural height of Open Ideas on the right in most
-       states, so no empty vertical space in either column. -->
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
+  <!-- Middle row: left col-span-2 stacks Sectors + Breadth + (SL / Replay
+       side-by-side band). Right col Open Ideas STRETCHES to match the
+       left column's height (default grid stretch behaviour), and its
+       inner list uses flex-1 + overflow so it always fills vertically. -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
     <div class="lg:col-span-2 flex flex-col gap-3">
       <SectorHeatmap />
       <BreadthPanel />
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <SlCausesTile />
+        <ReplayTile />
+      </div>
     </div>
     <IdeasSummary />
-  </div>
-
-  <!-- Full-width analytics band: SL cause + Backtesting replay side by side.
-       Moved out of the middle-row left column so it no longer forces the
-       left col taller than Open Ideas. Being full-width lets both tiles
-       breathe with cleaner alignment. -->
-  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-    <SlCausesTile />
-    <ReplayTile />
   </div>
 
   <!-- V2 anticipation-engine top strip: watchlist (Phase 2 pressure signals
