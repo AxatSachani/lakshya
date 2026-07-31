@@ -1283,16 +1283,21 @@ app.get('/api/movers', async (req, res) => {
         ltp: it.ltp ?? q?.ltp ?? null,
         changePct: it.percentChange ?? null,
         changePoints: it.netChange ?? null,
-        // Price tab enrichment
         high: q?.high ?? null,
         low: q?.low ?? null,
         open: q?.open ?? null,
         close: q?.close ?? null,
-        // OI tab fields (populated by Angel for oi-* datatypes only)
         oi: it.opnInterest ?? null,
         oiChange: it.netChangeOpnInterest ?? null,
       };
     });
+    // Angel returns loser/oi-loser lists ASCENDING by percentChange
+    // (smallest loss first). For a "Top Losers" panel the biggest loss
+    // should be at the top, so we sort by |percentChange| DESC — same
+    // orientation the API already uses for gainer lists.
+    if (type === 'losers' || type === 'oi-losers') {
+      cleaned.sort((a, b) => Math.abs(b.changePct ?? 0) - Math.abs(a.changePct ?? 0));
+    }
     const payload = { type, expiry, items: cleaned, fetchedAt: new Date().toISOString() };
     _moversCacheByKey.set(cacheKey, { at: Date.now(), data: payload });
     res.json(payload);
