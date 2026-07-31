@@ -155,9 +155,13 @@
   <div bind:this={sentinelEl} aria-hidden="true" class="h-px"></div>
 
   <!-- Middle row: left col-span-2 stacks Sectors + Breadth + (SL / Replay
-       side-by-side band). Right col Open Ideas STRETCHES to match the
-       left column's height (default grid stretch behaviour), and its
-       inner list uses flex-1 + overflow so it always fills vertically. -->
+       side-by-side band). Right col: Open Ideas capped at the left
+       column's height so it never pushes the grid row taller. Trick:
+       the right column is a `relative` box with the ideas card
+       `absolute inset-0` inside it — the column contributes zero to
+       grid row height, so the row is driven entirely by the left
+       column, and Ideas fills that exact height with an internal
+       scroll for any overflow. -->
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
     <div class="lg:col-span-2 flex flex-col gap-3">
       <SectorHeatmap />
@@ -167,7 +171,11 @@
         <ReplayTile />
       </div>
     </div>
-    <IdeasSummary />
+    <div class="relative min-h-[400px]">
+      <div class="lg:absolute lg:inset-0 flex flex-col">
+        <IdeasSummary />
+      </div>
+    </div>
   </div>
 
   <!-- V2 anticipation-engine top strip: watchlist (Phase 2 pressure signals
