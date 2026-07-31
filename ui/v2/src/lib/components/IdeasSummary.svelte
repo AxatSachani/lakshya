@@ -420,7 +420,7 @@
                 <div class="text-[9px] uppercase text-ink-dim tracking-wider">Entry</div>
                 <div class="num text-[13px] text-ink font-medium">₹{fmtNum(prem.entry, 1)}</div>
                 {#if invest != null}
-                  <div class="text-[9px] text-ink-muted num" title="1 lot × {lot}">invest {fmtInr(invest)}</div>
+                  <div class="text-[9px] text-ink-muted num" title="1 lot × {lot}">{fmtInr(invest)}</div>
                 {/if}
               </div>
               <div class="px-2 py-2 text-center" title="Profit at T1 for 1 lot ({lot} qty)">
