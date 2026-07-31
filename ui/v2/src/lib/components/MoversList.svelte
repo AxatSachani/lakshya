@@ -17,8 +17,48 @@
   let err = $state<string | null>(null);
   let lastAt = $state<number | null>(null);
   let stopPoll: (() => void) | null = null;
+  let hoverSymbol = $state<string | null>(null);
   const POLL_MS = 30_000;
   const LIMIT = 10;
+
+  // Cross-panel intelligence: a symbol that shows up in multiple panels is
+  // where the story is. Compute an occurrence map + interpret the pair so we
+  // can surface the meaning inline instead of forcing the user to correlate
+  // manually.
+  //
+  // Meaningful pair interpretations:
+  //   Gainers + OI Buildup   → LONG BUILDUP    (fresh money buying)
+  //   Gainers + OI Unwinding → SHORT COVERING  (squeeze, weak hands closing)
+  //   Losers  + OI Buildup   → SHORT BUILDUP   (bear pressure, fresh shorts)
+  //   Losers  + OI Unwinding → LONG UNWINDING  (holders puking, weak hands out)
+  type Occurrence = { symbol: string; panels: MoverKind[] };
+  let occurrences = $derived.by<Map<string, Occurrence>>(() => {
+    const m = new Map<string, Occurrence>();
+    for (const p of PANELS) {
+      for (const r of (cache[p.id] || [])) {
+        const cur = m.get(r.symbol);
+        if (cur) cur.panels.push(p.id);
+        else m.set(r.symbol, { symbol: r.symbol, panels: [p.id] });
+      }
+    }
+    return m;
+  });
+  function interpretPair(panels: MoverKind[]): { tag: string; tone: 'bull' | 'bear' | 'warn' } | null {
+    const s = new Set(panels);
+    if (s.has('gainers')    && s.has('oi-gainers')) return { tag: 'LONG BUILDUP',   tone: 'bull' };
+    if (s.has('gainers')    && s.has('oi-losers'))  return { tag: 'SHORT COVER',    tone: 'warn' };
+    if (s.has('losers')     && s.has('oi-gainers')) return { tag: 'SHORT BUILDUP',  tone: 'bear' };
+    if (s.has('losers')     && s.has('oi-losers'))  return { tag: 'LONG UNWIND',    tone: 'warn' };
+    return null;
+  }
+  function pairFor(sym: string): { tag: string; tone: 'bull' | 'bear' | 'warn' } | null {
+    const occ = occurrences.get(sym);
+    if (!occ || occ.panels.length < 2) return null;
+    return interpretPair(occ.panels);
+  }
+  function crossPanelCount(sym: string): number {
+    return occurrences.get(sym)?.panels.length ?? 1;
+  }
 
   const PANELS: { id: MoverKind; label: string; sub: string; tone: 'bull' | 'bear' }[] = [
     // Angel's F&O movers endpoint returns FUTURES contracts, so LTP/H/L
@@ -93,7 +133,6 @@
             {#each Array(6) as _}<div class="h-8 rounded bg-bg-700/40 animate-pulse"></div>{/each}
           </div>
         {:else if isOi}
-          <!-- OI Buildup / Unwinding — show OI + change (abs + %) -->
           <table class="w-full text-[11px]">
             <thead>
               <tr class="text-[9px] uppercase text-ink-dim border-b border-line/30">
@@ -105,9 +144,26 @@
             </thead>
             <tbody>
               {#each rows as m, i (m.token)}
-                <tr class="border-t border-line/20 hover:bg-bg-700/30">
+                {@const pair = pairFor(m.symbol)}
+                {@const isHover = hoverSymbol === m.symbol}
+                {@const isMulti = crossPanelCount(m.symbol) >= 2}
+                <tr
+                  class="border-t border-line/20 transition-colors cursor-pointer
+                    {isHover ? 'bg-accent-info/15 outline outline-1 outline-accent-info/40' : (isMulti ? 'bg-accent-warn/5' : 'hover:bg-bg-700/30')}"
+                  onmouseenter={() => (hoverSymbol = m.symbol)}
+                  onmouseleave={() => (hoverSymbol = null)}
+                >
                   <td class="pl-2.5 py-1 text-ink-dim num">{i + 1}</td>
-                  <td class="py-1 font-medium text-ink truncate max-w-[110px]" title={m.symbol}>{m.symbol}</td>
+                  <td class="py-1 font-medium text-ink truncate max-w-[110px]" title={m.symbol}>
+                    {m.symbol}
+                    {#if pair}
+                      <span class="ml-1 inline-block align-middle px-1 py-[1px] rounded text-[8px] font-semibold tracking-wide
+                        {pair.tone === 'bull' ? 'bg-accent-bull/20 text-accent-bull'
+                          : pair.tone === 'bear' ? 'bg-accent-bear/20 text-accent-bear'
+                          : 'bg-accent-warn/20 text-accent-warn'}"
+                        title="{pair.tag} — appears in {crossPanelCount(m.symbol)} panels">{pair.tag}</span>
+                    {/if}
+                  </td>
                   <td class="py-1 num text-right text-ink">{fmtCompact(m.oi)}</td>
                   <td class="pr-2.5 py-1 num text-right {(m.oiChange ?? 0) >= 0 ? tone : (p.tone === 'bear' ? 'text-accent-bull/70' : 'text-accent-bear/70')}">
                     {fmtOiChange(m.oi, m.oiChange)}
@@ -117,7 +173,6 @@
             </tbody>
           </table>
         {:else}
-          <!-- Price Gainers / Losers — LTP · Day High · Day Low · % change -->
           <table class="w-full text-[11px]">
             <thead>
               <tr class="text-[9px] uppercase text-ink-dim border-b border-line/30">
@@ -130,9 +185,26 @@
             </thead>
             <tbody>
               {#each rows as m, i (m.token)}
-                <tr class="border-t border-line/20 hover:bg-bg-700/30">
+                {@const pair = pairFor(m.symbol)}
+                {@const isHover = hoverSymbol === m.symbol}
+                {@const isMulti = crossPanelCount(m.symbol) >= 2}
+                <tr
+                  class="border-t border-line/20 transition-colors cursor-pointer
+                    {isHover ? 'bg-accent-info/15 outline outline-1 outline-accent-info/40' : (isMulti ? 'bg-accent-warn/5' : 'hover:bg-bg-700/30')}"
+                  onmouseenter={() => (hoverSymbol = m.symbol)}
+                  onmouseleave={() => (hoverSymbol = null)}
+                >
                   <td class="pl-2.5 py-1 text-ink-dim num">{i + 1}</td>
-                  <td class="py-1 font-medium text-ink truncate max-w-[100px]" title={m.symbol}>{m.symbol}</td>
+                  <td class="py-1 font-medium text-ink truncate max-w-[110px]" title={m.symbol}>
+                    {m.symbol}
+                    {#if pair}
+                      <span class="ml-1 inline-block align-middle px-1 py-[1px] rounded text-[8px] font-semibold tracking-wide
+                        {pair.tone === 'bull' ? 'bg-accent-bull/20 text-accent-bull'
+                          : pair.tone === 'bear' ? 'bg-accent-bear/20 text-accent-bear'
+                          : 'bg-accent-warn/20 text-accent-warn'}"
+                        title="{pair.tag} — appears in {crossPanelCount(m.symbol)} panels">{pair.tag}</span>
+                    {/if}
+                  </td>
                   <td class="py-1 num text-right text-ink">{m.ltp != null ? fmtNum(m.ltp, 1) : '—'}</td>
                   <td class="py-1 num text-right text-ink-muted text-[10px] leading-tight">
                     <div>{m.high != null ? fmtNum(m.high, 1) : '—'}</div>
