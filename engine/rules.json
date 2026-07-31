@@ -178,6 +178,13 @@
       "_doc": "P3.V1.3 \u2014 Long-option ideas are structurally disadvantaged inside the \u00b1bandPct band around Max Pain (no directional magnet edge + theta cliff). Hard skip regardless of trigger quality. Applies to V1 emit path. V2 pin-zone gate lives inside the watchlist scorer / scanner and uses the same band.",
       "enabled": true,
       "bandPct": 0.0015
+    },
+    "buildupGate": {
+      "_doc": "Cross-check emit against latest oi_flow_history direction for the underlying. CE_buy wants bullish or neutral OI (LONG BUILDUP or waiting); PE_buy wants bearish or neutral. Contradicting flow (CE_buy + bearish OI = SHORT COVER; PE_buy + bullish OI = LONG UNWIND) means the price move is fragile (squeeze / puke) and should be skipped. Neutral OI is allowed through because OI publishing lags NSE by ~3-8 min so 'no signal' often just means 'not caught up yet' rather than 'flat'.",
+      "enabled": true,
+      "requireConfirmationForV1": true,
+      "requireConfirmationForV2": true,
+      "maxAgeMinutes": 15
     }
   },
   "engineV2": {

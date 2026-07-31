@@ -26,11 +26,11 @@ try {
   process.exit(1);
 }
 let lastIdeaFor, openIdeaExists;
-let getEmitState, recordEmitState, recordSuppression;
+let getEmitState, recordEmitState, recordSuppression, recentOiFlow;
 try {
   ({
     saveIdea, saveScan, lastIdeaFor, openIdeaExists,
-    getEmitState, recordEmitState, recordSuppression,
+    getEmitState, recordEmitState, recordSuppression, recentOiFlow,
   } = await import(join(PROJECT_ROOT, 'ui', 'src', 'db.js')));
 } catch (e) {
   process.stderr.write(`[db] persistence disabled (${e.message.split('\n')[0]})\n`);
@@ -742,6 +742,43 @@ function pinZoneCheck(idea, rules) {
   return { skip: false, reason: null };
 }
 
+// BUILDUP gate: cross-check candidate emit against the latest oi_flow_history
+// snapshot for the underlying. Interpretation matrix:
+//   CE_buy + bullish OI  → LONG BUILDUP     ✓ allow
+//   CE_buy + neutral OI  → UNKNOWN          ✓ allow (OI lags, don't over-punish)
+//   CE_buy + bearish OI  → SHORT COVER      ✗ suppress (fragile squeeze, not real bull)
+//   PE_buy + bearish OI  → SHORT BUILDUP    ✓ allow
+//   PE_buy + neutral OI  → UNKNOWN          ✓ allow
+//   PE_buy + bullish OI  → LONG UNWIND      ✗ suppress (fragile puke, likely bounce)
+// Returns { skip: bool, interpretation: string, direction: string, source: 'oi_flow_history' }.
+// If no snapshot exists or it's stale beyond maxAgeMinutes, returns { skip: false,
+// interpretation: 'unknown' } — the gate is deliberately lenient when data
+// is missing so a fresh scan on a fresh day isn't blocked.
+function buildupCheck(idea, rules, deps) {
+  const cfg = rules.engineRules?.buildupGate || {};
+  if (cfg.enabled === false) return { skip: false, interpretation: 'disabled' };
+  const isV2 = idea.engine_version === 'v2';
+  const gateOn = isV2 ? cfg.requireConfirmationForV2 !== false : cfg.requireConfirmationForV1 !== false;
+  if (!gateOn) return { skip: false, interpretation: 'gate_off' };
+  const maxAgeMin = cfg.maxAgeMinutes ?? 15;
+  const recent = deps.recentOiFlow?.(idea.symbol, 1) || [];
+  const latest = recent[0];
+  if (!latest || !latest.ts) return { skip: false, interpretation: 'no_data' };
+  const ageMin = (Date.now() - new Date(latest.ts).getTime()) / 60000;
+  if (ageMin > maxAgeMin) return { skip: false, interpretation: 'stale', ageMin: +ageMin.toFixed(1) };
+  const dir = latest.direction; // 'bullish' | 'bearish' | 'neutral'
+  const wantDir = idea.trade_type === 'CE_buy' ? 'bullish' : 'bearish';
+  const oppDir  = idea.trade_type === 'CE_buy' ? 'bearish' : 'bullish';
+  let interpretation;
+  let skip = false;
+  if (dir === wantDir) interpretation = idea.trade_type === 'CE_buy' ? 'LONG_BUILDUP' : 'SHORT_BUILDUP';
+  else if (dir === oppDir) {
+    interpretation = idea.trade_type === 'CE_buy' ? 'SHORT_COVER' : 'LONG_UNWIND';
+    skip = true;
+  } else interpretation = 'neutral';
+  return { skip, interpretation, direction: dir, oi_score: latest.score, ts: latest.ts, ageMin: +ageMin.toFixed(1) };
+}
+
 function dedupeCheck(idea, rules) {
   if (!lastIdeaFor || !openIdeaExists) return { skip: false, reason: null };
   const { cooldownMinutes = 15, blockIfOpenSameSymbol = true } = rules.engineRules?.dedupe || {};
@@ -938,9 +975,36 @@ async function main() {
       continue;
     }
 
+    // BUILDUP GATE — cross-check emit against latest F&O OI flow direction.
+    // Fragile-move interpretations (SHORT COVER / LONG UNWIND) hard-skip;
+    // strong-confirmation (LONG BUILDUP / SHORT BUILDUP) and neutral pass.
+    const buildup = buildupCheck(idea, rules, { recentOiFlow });
+    if (buildup.skip) {
+      log(`[scan] suppressed (buildup): ${symbol} ${idea.trade_type} → ${buildup.interpretation} (OI ${buildup.direction})`);
+      session.suppressedIdeas.push({
+        symbol: idea.symbol, trade_type: idea.trade_type,
+        confidence: idea.confidence,
+        qualityScore: idea.enrichment?.qualityScore ?? null,
+        reason: `buildup:${buildup.interpretation}`,
+      });
+      if (recordSuppression) {
+        try {
+          recordSuppression({
+            symbol: idea.symbol, trade_type: idea.trade_type, engine: 'v1',
+            reason: `buildup:${buildup.interpretation}`, spot: idea.spot,
+            max_pain: idea.enrichment?.maxPain?.strike ?? null,
+            detail: buildup,
+          });
+        } catch {}
+      }
+      continue;
+    }
+    // Stamp interpretation on enrichment so the UI can show the tag.
+    idea.enrichment = { ...(idea.enrichment || {}), buildup };
+
     session.ideas.push(idea);
     if (saveIdea) {
-      try { saveIdea(idea, session.istTime); log(`[db] saved idea ${symbol} ${idea.trade_type} qs=${idea.enrichment?.qualityScore ?? '?'}`); }
+      try { saveIdea(idea, session.istTime); log(`[db] saved idea ${symbol} ${idea.trade_type} qs=${idea.enrichment?.qualityScore ?? '?'} buildup=${buildup.interpretation}`); }
       catch (e) { log(`[db] save failed: ${e.message}`); }
     }
 
@@ -1321,6 +1385,26 @@ async function main() {
                       enriched.engine_version = 'v2';
                       enriched.entry_context = v2Idea.entry_context;
                       enriched.watchlist_signal_id = sigId;
+                      // BUILDUP GATE for V2 emits — same interpretation matrix
+                      // as V1 (SHORT_COVER / LONG_UNWIND = skip; BUILDUP or
+                      // neutral = pass). Fired here so the emit_state stamp
+                      // below doesn't also happen for suppressed emits.
+                      const buildup = buildupCheck(enriched, rules, { recentOiFlow });
+                      if (buildup.skip) {
+                        if (recordSuppression) {
+                          try {
+                            recordSuppression({
+                              symbol, trade_type: enriched.trade_type, engine: 'v2',
+                              reason: `buildup:${buildup.interpretation}`, spot,
+                              max_pain: enriched.enrichment?.maxPain?.strike ?? null,
+                              detail: buildup,
+                            });
+                          } catch {}
+                        }
+                        log(`[v2] ${symbol} ${enriched.trade_type} EMIT SUPPRESSED: buildup ${buildup.interpretation} (OI ${buildup.direction})`);
+                        continue;
+                      }
+                      enriched.entry_context = { ...(enriched.entry_context || {}), buildup };
                       if (saveIdea) {
                         try {
                           const ideaId = saveIdea(enriched, session.istTime);
