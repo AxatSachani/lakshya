@@ -155,8 +155,9 @@
   <div bind:this={sentinelEl} aria-hidden="true" class="h-px"></div>
 
   <!-- Middle row: left column stacks Sectors + Breadth + (SL / Replay
-       side-by-side row below Breadth to fill the empty space that would
-       otherwise sit under Advance/Decline). Right column: Open Ideas. -->
+       side-by-side). Right column: Open Ideas + MoversList (moved from
+       bottom to fill the empty vertical space that used to sit below
+       Open Ideas). -->
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
     <div class="lg:col-span-2 flex flex-col gap-3">
       <SectorHeatmap />
@@ -166,7 +167,10 @@
         <ReplayTile />
       </div>
     </div>
-    <IdeasSummary />
+    <div class="flex flex-col gap-3">
+      <IdeasSummary />
+      <MoversList />
+    </div>
   </div>
 
   <!-- V2 anticipation-engine top strip: watchlist (Phase 2 pressure signals
@@ -187,6 +191,4 @@
     {/each}
   </div>
 
-  <!-- Lower row: F&O movers full width -->
-  <MoversList />
 </div>
