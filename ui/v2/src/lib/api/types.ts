@@ -219,6 +219,14 @@ export interface Mover {
   ltp: number | null;
   changePct: number | null;
   changePoints: number | null;
+  // Price-tab enrichment: day OHLC from getQuote FULL.
+  high: number | null;
+  low: number | null;
+  open: number | null;
+  close: number | null;
+  // OI-tab fields: absolute OI + net change (buildup / unwinding amount).
+  oi: number | null;
+  oiChange: number | null;
 }
 
 export interface MoversResp {

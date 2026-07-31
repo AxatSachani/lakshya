@@ -1238,8 +1238,12 @@ app.get('/api/sectors', async (_req, res) => {
 });
 
 const _moversCache = { at: 0, data: null };
+// Cache map keyed by type-expiry (was single-slot before — added OI + high/
+// low enrichment means each type now carries different fields, so we can't
+// share one slot without losing detail on switch).
+const _moversCacheByKey = new Map();
 app.get('/api/movers', async (req, res) => {
-  // type: gainers|losers (price) or oi-gainers|oi-losers (OI buildup)
+  // type: gainers|losers (price) or oi-gainers|oi-losers (OI buildup/unwinding)
   const type = String(req.query.type || 'gainers').toLowerCase();
   const expiry = String(req.query.expiry || 'NEAR').toUpperCase();
   const datatype = {
@@ -1250,24 +1254,47 @@ app.get('/api/movers', async (req, res) => {
   }[type] || 'PercPriceGainers';
   const cacheKey = `${type}-${expiry}`;
   try {
-    if (_moversCache.data && _moversCache.key === cacheKey && Date.now() - _moversCache.at < 30_000) {
-      return res.json(_moversCache.data);
-    }
+    const cached = _moversCacheByKey.get(cacheKey);
+    if (cached && Date.now() - cached.at < 30_000) return res.json(cached.data);
     const { client } = await angelLoaded();
     const items = (await client.getTopGainersLosers({ datatype, expirytype: expiry })) || [];
-    // Strip "FUT" suffix from tradingSymbol for cleaner display
-    const cleaned = items.map((it) => ({
-      symbol: String(it.tradingSymbol || '').replace(/\d{2}[A-Z]{3}\d{2}FUT$/, '').replace(/FUT$/, ''),
-      tradingSymbol: it.tradingSymbol,
-      token: String(it.symbolToken || ''),
-      ltp: it.ltp ?? null,
-      changePct: it.percentChange ?? null,
-      changePoints: it.netChange ?? null,
-    }));
+
+    // For PRICE tabs (gainers/losers), Angel's movers endpoint returns
+    // ltp + netChange + percentChange but NOT day high/low. Fire one batch
+    // getQuote FULL for the top 10 tokens to enrich the row with high/low
+    // (~1s round-trip, cached 30s so poll load is trivial).
+    const isPriceTab = type === 'gainers' || type === 'losers';
+    let quoteMap = new Map();
+    if (isPriceTab && items.length) {
+      try {
+        const tokens = items.map((it) => String(it.symbolToken)).filter(Boolean);
+        const q = await client.getQuote({ mode: 'FULL', exchangeTokens: { NFO: tokens } });
+        for (const f of q?.fetched || []) quoteMap.set(String(f.symbolToken), f);
+      } catch { /* enrichment optional — degrade gracefully */ }
+    }
+
+    const cleaned = items.map((it) => {
+      const tok = String(it.symbolToken || '');
+      const q = quoteMap.get(tok);
+      return {
+        symbol: String(it.tradingSymbol || '').replace(/\d{2}[A-Z]{3}\d{2}FUT$/, '').replace(/FUT$/, ''),
+        tradingSymbol: it.tradingSymbol,
+        token: tok,
+        ltp: it.ltp ?? q?.ltp ?? null,
+        changePct: it.percentChange ?? null,
+        changePoints: it.netChange ?? null,
+        // Price tab enrichment
+        high: q?.high ?? null,
+        low: q?.low ?? null,
+        open: q?.open ?? null,
+        close: q?.close ?? null,
+        // OI tab fields (populated by Angel for oi-* datatypes only)
+        oi: it.opnInterest ?? null,
+        oiChange: it.netChangeOpnInterest ?? null,
+      };
+    });
     const payload = { type, expiry, items: cleaned, fetchedAt: new Date().toISOString() };
-    _moversCache.data = payload;
-    _moversCache.at = Date.now();
-    _moversCache.key = cacheKey;
+    _moversCacheByKey.set(cacheKey, { at: Date.now(), data: payload });
     res.json(payload);
   } catch (e) {
     res.status(502).json({ error: e.message });
