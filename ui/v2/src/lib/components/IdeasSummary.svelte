@@ -50,6 +50,23 @@
     try { window.localStorage.removeItem('ideas.priorityFilter'); } catch { /* ignore */ }
   }
 
+  // Lot sizes per underlying (contract quantities per lot). Used to compute
+  // 1-lot rupee invest / target-profit / SL-loss on the tile.
+  const LOT_SIZE: Record<string, number> = { NIFTY: 65, BANKNIFTY: 30, SENSEX: 20 };
+  function lotSizeFor(symbol: string | undefined): number {
+    if (!symbol) return 0;
+    const s = symbol.replace(/^(NSE|BSE):/, '').toUpperCase();
+    return LOT_SIZE[s] ?? 0;
+  }
+  function fmtInr(n: number | null | undefined): string {
+    if (n == null || !Number.isFinite(n)) return '—';
+    const a = Math.abs(n);
+    if (a >= 1e7) return '₹' + (n / 1e7).toFixed(2) + 'Cr';
+    if (a >= 1e5) return '₹' + (n / 1e5).toFixed(2) + 'L';
+    if (a >= 1e3) return '₹' + (n / 1e3).toFixed(1) + 'K';
+    return '₹' + Math.round(n).toLocaleString('en-IN');
+  }
+
   async function load() {
     try {
       // Default: show BOTH untaken (open) AND taken but not yet resolved
@@ -388,26 +405,49 @@
             </div>
           </div>
 
-          <!-- Premium quad: entry / T1 / T2 / stop -->
+          <!-- Premium quad: entry / T1 / T2 / stop. Under each price, the
+               1-lot rupee amount (invest at entry, profit at targets, loss
+               at SL). SL also carries its own -% loss line to mirror T1/T2. -->
           {#if prem}
+            {@const lot = lotSizeFor(idea.symbol)}
+            {@const invest = lot > 0 ? prem.entry * lot : null}
+            {@const t1Profit = lot > 0 && prem.target_1 != null ? (prem.target_1 - prem.entry) * lot : null}
+            {@const t2Profit = lot > 0 && prem.target_2 != null ? (prem.target_2 - prem.entry) * lot : null}
+            {@const slLoss = lot > 0 && prem.stop != null ? (prem.entry - prem.stop) * lot : null}
+            {@const slPct = prem.stop != null && prem.entry ? ((prem.stop - prem.entry) / prem.entry) * 100 : null}
             <div class="grid grid-cols-4 divide-x divide-line/30">
-              <div class="px-2 py-2 text-center">
+              <div class="px-2 py-2 text-center" title="Invest = entry premium × {lot} qty (1 lot)">
                 <div class="text-[9px] uppercase text-ink-dim tracking-wider">Entry</div>
                 <div class="num text-[13px] text-ink font-medium">₹{fmtNum(prem.entry, 1)}</div>
+                {#if invest != null}
+                  <div class="text-[9px] text-ink-muted num" title="1 lot × {lot}">invest {fmtInr(invest)}</div>
+                {/if}
               </div>
-              <div class="px-2 py-2 text-center">
+              <div class="px-2 py-2 text-center" title="Profit at T1 for 1 lot ({lot} qty)">
                 <div class="text-[9px] uppercase text-ink-dim tracking-wider">Target 1</div>
                 <div class="num text-[13px] text-accent-bull font-medium">₹{fmtNum(prem.target_1, 1)}</div>
                 <div class="text-[9px] text-accent-bull/70 num">+{prem.pct_t1?.toFixed(1)}%</div>
+                {#if t1Profit != null}
+                  <div class="text-[9px] text-accent-bull num">+{fmtInr(t1Profit)}</div>
+                {/if}
               </div>
-              <div class="px-2 py-2 text-center">
+              <div class="px-2 py-2 text-center" title="Profit at T2 for 1 lot ({lot} qty)">
                 <div class="text-[9px] uppercase text-ink-dim tracking-wider">Target 2</div>
                 <div class="num text-[13px] text-accent-bull font-medium">₹{fmtNum(prem.target_2, 1)}</div>
                 <div class="text-[9px] text-accent-bull/70 num">+{prem.pct_t2?.toFixed(1)}%</div>
+                {#if t2Profit != null}
+                  <div class="text-[9px] text-accent-bull num">+{fmtInr(t2Profit)}</div>
+                {/if}
               </div>
-              <div class="px-2 py-2 text-center">
+              <div class="px-2 py-2 text-center" title="Loss at SL for 1 lot ({lot} qty)">
                 <div class="text-[9px] uppercase text-ink-dim tracking-wider">Stop</div>
                 <div class="num text-[13px] text-accent-bear font-medium">₹{fmtNum(prem.stop, 1)}</div>
+                {#if slPct != null}
+                  <div class="text-[9px] text-accent-bear/70 num">{slPct.toFixed(1)}%</div>
+                {/if}
+                {#if slLoss != null}
+                  <div class="text-[9px] text-accent-bear num">−{fmtInr(slLoss)}</div>
+                {/if}
               </div>
             </div>
           {/if}
