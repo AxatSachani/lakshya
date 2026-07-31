@@ -154,23 +154,24 @@
        the navbar swaps in the live ticker strip. -->
   <div bind:this={sentinelEl} aria-hidden="true" class="h-px"></div>
 
-  <!-- Middle row: left column stacks Sectors + Breadth + (SL / Replay
-       side-by-side). Right column: Open Ideas + MoversList (moved from
-       bottom to fill the empty vertical space that used to sit below
-       Open Ideas). -->
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+  <!-- Middle row: 2:1 split — Sectors+Breadth on the left (col-span-2)
+       matches the natural height of Open Ideas on the right in most
+       states, so no empty vertical space in either column. -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
     <div class="lg:col-span-2 flex flex-col gap-3">
       <SectorHeatmap />
       <BreadthPanel />
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <SlCausesTile />
-        <ReplayTile />
-      </div>
     </div>
-    <div class="flex flex-col gap-3">
-      <IdeasSummary />
-      <MoversList />
-    </div>
+    <IdeasSummary />
+  </div>
+
+  <!-- Full-width analytics band: SL cause + Backtesting replay side by side.
+       Moved out of the middle-row left column so it no longer forces the
+       left col taller than Open Ideas. Being full-width lets both tiles
+       breathe with cleaner alignment. -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+    <SlCausesTile />
+    <ReplayTile />
   </div>
 
   <!-- V2 anticipation-engine top strip: watchlist (Phase 2 pressure signals
@@ -191,4 +192,7 @@
     {/each}
   </div>
 
+  <!-- Bottom band: F&O movers full-width so company names + spark lines
+       have room to render without truncation. -->
+  <MoversList />
 </div>
