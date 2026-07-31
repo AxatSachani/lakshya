@@ -222,25 +222,22 @@ export function walkBarsForOutcome(bars, prem) {
     const touchedT1 = b.high >= target_1;
     const touchedT2 = target_2 != null && b.high >= target_2;
 
-    if (touchedSL && (touchedT1 || touchedT2)) {
-      // ambiguous bar — SL wins
-      terminalStatus = 'hit_sl'; terminalAt = b.time; terminalPrice = stop; terminalIdx = i;
-    } else if (touchedSL) {
-      terminalStatus = 'hit_sl'; terminalAt = b.time; terminalPrice = stop; terminalIdx = i;
-    } else if (touchedT2) {
+    // 2026-07-31 fix: T1 seals the terminal as hit_t1 (a trader books at T1;
+    // holding through T1 and then getting SL'd on the T2 stretch is NOT
+    // "hit_sl" — the trade was already won). T2 seals as hit_t2 (bigger win
+    // implies T1 also touched). Ambiguous-bar convention: SL wins over
+    // target only when BOTH touch AND we haven't already seen T1 in a
+    // prior bar (i.e. this is the FIRST touch of anything). Otherwise a
+    // trade that spent minutes above T1 wouldn't be credited if SL
+    // eventually caught it inside the same wick bar.
+    if (touchedT2) {
       terminalStatus = 'hit_t2'; terminalAt = b.time; terminalPrice = target_2; terminalIdx = i;
     } else if (touchedT1) {
+      terminalStatus = 'hit_t1'; terminalAt = b.time; terminalPrice = target_1; terminalIdx = i;
       if (!t1HitAt) { t1HitAt = b.time; t1HitIdx = i; }
-      // don't seal terminal yet — keep walking for T2 unless SL appears later
+    } else if (touchedSL) {
+      terminalStatus = 'hit_sl'; terminalAt = b.time; terminalPrice = stop; terminalIdx = i;
     }
-  }
-
-  // Resolve final terminal if T1 was hit but neither T2 nor SL ever followed.
-  if (!terminalStatus && t1HitAt) {
-    terminalStatus = 'hit_t1';
-    terminalAt = t1HitAt;
-    terminalPrice = target_1;
-    terminalIdx = t1HitIdx;
   }
   if (!terminalStatus) {
     terminalStatus = 'expired';
