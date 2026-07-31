@@ -137,6 +137,29 @@
 
   // Chart 8: cached chain for OI histogram + hover.
   let chainData = $state<import('$lib/api/types').ChainResp | null>(null);
+  // Chart 8b: OI hover tooltip state — position + strike + OI numbers.
+  let oiHover = $state<{
+    strike: number;
+    ceOi: number | null; ceChange: number | null;
+    peOi: number | null; peChange: number | null;
+    x: number; y: number;
+  } | null>(null);
+  function fmtOi(n: number | null | undefined): string {
+    if (n == null || !Number.isFinite(n)) return '—';
+    const a = Math.abs(n);
+    if (a >= 1e7) return (n / 1e7).toFixed(2) + 'Cr';
+    if (a >= 1e5) return (n / 1e5).toFixed(2) + 'L';
+    if (a >= 1e3) return (n / 1e3).toFixed(2) + 'K';
+    return String(Math.round(n));
+  }
+  function fmtOiChange(oi: number | null | undefined, change: number | null | undefined): string {
+    if (change == null) return '—';
+    const opening = (oi != null && change != null) ? oi - change : null;
+    const pct = opening && opening > 0 ? (change / opening) * 100 : null;
+    const sign = change >= 0 ? '+' : '−';
+    const pctStr = pct != null && isFinite(pct) ? ` (${change >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%)` : '';
+    return `${sign}${fmtOi(Math.abs(change))}${pctStr}`;
+  }
   async function loadStructural() {
     try {
       const [l, f, o, ch] = await Promise.all([
@@ -526,17 +549,55 @@
     applyIndVisibility();
 
     // Chart 2+3: crosshair → hoverIdx → header + legend update.
+    // Chart 8b: also compute nearest-strike + expose to floating tooltip
+    // when the cursor is within the OI histogram band on the right side.
     chart.subscribeCrosshairMove((param: MouseEventParams) => {
-      if (!resp?.bars?.length || !param.time) { hoverIdx = null; return; }
-      const tGuess = param.time as number;
-      let lo = 0, hi = resp.bars.length - 1, found = -1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        const bt = resp.bars[mid].time as number;
-        if (bt === tGuess) { found = mid; break; }
-        if (bt < tGuess) lo = mid + 1; else hi = mid - 1;
+      if (!resp?.bars?.length) { hoverIdx = null; oiHover = null; return; }
+      if (param.time) {
+        const tGuess = param.time as number;
+        let lo = 0, hi = resp.bars.length - 1, found = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const bt = resp.bars[mid].time as number;
+          if (bt === tGuess) { found = mid; break; }
+          if (bt < tGuess) lo = mid + 1; else hi = mid - 1;
+        }
+        hoverIdx = found >= 0 ? found : null;
+      } else {
+        hoverIdx = null;
       }
-      hoverIdx = found >= 0 ? found : null;
+      // OI hover: check whether the cursor sits inside the right-side OI
+      // band and, if so, find the strike whose priceToCoordinate is closest
+      // to param.point.y. Only when OI overlay is on and chain data loaded.
+      if (!inds.oi || !chainData?.rows?.length || !param.point || !candleSeries) {
+        oiHover = null; return;
+      }
+      const cssW = el.clientWidth;
+      const bandW = 90;
+      if (param.point.x < cssW - bandW) { oiHover = null; return; }
+      const yPx = param.point.y;
+      let bestRow: import('$lib/api/types').ChainRow | null = null;
+      let bestDist = Infinity;
+      for (const r of chainData.rows) {
+        const y = candleSeries.priceToCoordinate(r.strike);
+        if (y == null) continue;
+        const d = Math.abs(y - yPx);
+        if (d < bestDist) { bestDist = d; bestRow = r; }
+      }
+      // Only show if the cursor is within a couple of bar-rows of a strike.
+      if (bestRow && bestDist < 14) {
+        oiHover = {
+          strike: bestRow.strike,
+          ceOi: bestRow.CE?.oi ?? null,
+          ceChange: bestRow.CE?.oiChange ?? null,
+          peOi: bestRow.PE?.oi ?? null,
+          peChange: bestRow.PE?.oiChange ?? null,
+          x: param.point.x,
+          y: yPx,
+        };
+      } else {
+        oiHover = null;
+      }
     });
 
     // Chart 5: load-more on scroll-left.
@@ -713,6 +774,24 @@
       class="absolute inset-0 pointer-events-none"
       style="width:100%;height:100%"
     ></canvas>
+    <!-- Chart 8b: floating OI tooltip anchored to cursor's Y and offset
+         to the LEFT of the right-side band so it doesn't cover the bars. -->
+    {#if oiHover}
+      <div
+        class="absolute pointer-events-none text-[10px] font-mono bg-bg-800/95 border border-line rounded px-2 py-1 shadow-lg z-10"
+        style="right: 100px; top: {Math.max(0, Math.min((el?.clientHeight ?? 500) - 80, oiHover.y - 30))}px"
+      >
+        <div class="text-ink font-semibold mb-0.5">Strike {oiHover.strike}</div>
+        <div class="grid grid-cols-[auto_auto_1fr] gap-x-2 gap-y-0.5">
+          <span class="text-accent-bear">CE</span>
+          <span class="text-ink num">{fmtOi(oiHover.ceOi)}</span>
+          <span class="num text-right {(oiHover.ceChange ?? 0) >= 0 ? 'text-accent-bear' : 'text-accent-bull/70'}">{fmtOiChange(oiHover.ceOi, oiHover.ceChange)}</span>
+          <span class="text-accent-bull">PE</span>
+          <span class="text-ink num">{fmtOi(oiHover.peOi)}</span>
+          <span class="num text-right {(oiHover.peChange ?? 0) >= 0 ? 'text-accent-bull' : 'text-accent-bear/70'}">{fmtOiChange(oiHover.peOi, oiHover.peChange)}</span>
+        </div>
+      </div>
+    {/if}
     {#if loading && !resp}
       <div class="absolute inset-0 flex items-center justify-center text-xs text-ink-dim">loading…</div>
     {/if}
