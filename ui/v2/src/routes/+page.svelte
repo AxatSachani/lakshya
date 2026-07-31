@@ -154,18 +154,19 @@
        the navbar swaps in the live ticker strip. -->
   <div bind:this={sentinelEl} aria-hidden="true" class="h-px"></div>
 
-  <!-- Middle row: left column stacks Sectors + Breadth so it matches the
-       Open Ideas column's natural height. -->
+  <!-- Middle row: left column stacks Sectors + Breadth + (SL / Replay
+       side-by-side row below Breadth to fill the empty space that would
+       otherwise sit under Advance/Decline). Right column: Open Ideas. -->
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
     <div class="lg:col-span-2 flex flex-col gap-3">
       <SectorHeatmap />
       <BreadthPanel />
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <SlCausesTile />
+        <ReplayTile />
+      </div>
     </div>
-    <div class="flex flex-col gap-3">
-      <IdeasSummary />
-      <SlCausesTile />
-      <ReplayTile />
-    </div>
+    <IdeasSummary />
   </div>
 
   <!-- V2 anticipation-engine top strip: watchlist (Phase 2 pressure signals
