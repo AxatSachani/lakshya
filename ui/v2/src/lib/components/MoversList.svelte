@@ -21,10 +21,14 @@
   const LIMIT = 10;
 
   const PANELS: { id: MoverKind; label: string; sub: string; tone: 'bull' | 'bear' }[] = [
-    { id: 'gainers',    label: 'Top Gainers',   sub: 'Highest % up today',   tone: 'bull' },
-    { id: 'losers',     label: 'Top Losers',    sub: 'Highest % down today', tone: 'bear' },
-    { id: 'oi-gainers', label: 'OI Buildup',    sub: 'Fresh positions opening on futures',   tone: 'bull' },
-    { id: 'oi-losers',  label: 'OI Unwinding',  sub: 'Existing positions squaring off',       tone: 'bear' },
+    // Angel's F&O movers endpoint returns FUTURES contracts, so LTP/H/L
+    // here are the FUT prices, not NSE cash. Futures trade at a small
+    // basis premium/discount to spot — expect ~0.3-1% deviation from
+    // Angel's NSE cash chart. Same applies to OI panels (F&O OI only).
+    { id: 'gainers',    label: 'Top Gainers',   sub: 'Near-month FUT · biggest % up',   tone: 'bull' },
+    { id: 'losers',     label: 'Top Losers',    sub: 'Near-month FUT · biggest % down', tone: 'bear' },
+    { id: 'oi-gainers', label: 'OI Buildup',    sub: 'Fresh futures positions opening',  tone: 'bull' },
+    { id: 'oi-losers',  label: 'OI Unwinding',  sub: 'Existing futures positions closing', tone: 'bear' },
   ];
 
   async function loadOne(t: MoverKind) {
