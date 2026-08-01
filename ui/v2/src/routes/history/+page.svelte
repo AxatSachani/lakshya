@@ -671,7 +671,7 @@ Small samples (n<5) are shown greyed — insufficient signal.`} />
           {#if bars.length}
             <HistoryChart
               mode="bar-pct"
-              height={200}
+              height={160}
               baseline={50}
               baselineLabel="50% win-rate baseline"
               data={bars.map((r) => {
@@ -1009,7 +1009,7 @@ Use it to spot rough patches ("4 red days in a row → pull risk") or momentum (
         </div>
         <HistoryChart
           mode="cumulative"
-          height={200}
+          height={140}
           baseline={0}
           baselineLabel="Break-even (cumulative W = cumulative L)"
           data={curve.map((d) => {
