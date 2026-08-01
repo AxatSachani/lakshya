@@ -106,9 +106,9 @@
 
 <div class="hc-root" bind:this={rootEl}>
   <!-- Chart body: flex row = [ y-axis labels ] [ grid + bars column ] -->
-  <div class="flex" style="height: {height}px;">
+  <div class="hc-body" style="height: {height}px;">
     <!-- Y-axis labels -->
-    <div class="hc-yaxis relative" style="width: {AXIS_W}px;">
+    <div class="hc-yaxis" style="width: {AXIS_W}px;">
       {#each grid as g}
         <div class="hc-yl" style="top: {yPct(g)}%;">
           {mode === 'bar-pct' ? g + '%' : (g >= 0 ? '+' : '') + g}
@@ -117,32 +117,44 @@
     </div>
 
     <!-- Plot area -->
-    <div class="flex-1 relative hc-plot">
+    <div class="hc-plot">
       <!-- Horizontal gridlines -->
       {#each grid as g}
-        <div class="absolute inset-x-0 border-t border-line/25" style="top: {yPct(g)}%;"></div>
+        <div class="hc-gridline" class:zero={mode === 'cumulative' && g === 0}
+             style="top: {yPct(g)}%;"></div>
       {/each}
 
-      <!-- Optional baseline (e.g. 50% WR marker) -->
+      <!-- Optional baseline (e.g. 50% WR marker) with end-cap label chip -->
       {#if baseline != null}
-        <div class="absolute inset-x-0 border-t border-dashed border-accent-info/40" style="top: {yPct(baseline)}%;"
-             title={baselineLabel}></div>
+        <div class="hc-baseline" style="top: {yPct(baseline)}%;" title={baselineLabel}></div>
+        <div class="hc-baseline-chip" style="top: {yPct(baseline)}%;">
+          {mode === 'bar-pct' ? baseline + '%' : (baseline >= 0 ? '+' : '') + baseline}
+        </div>
+      {/if}
+
+      <!-- Column highlight — subtle tinted background on the hovered column -->
+      {#if hoverIdx != null}
+        {@const cw = 100 / data.length}
+        <div class="hc-colhover" style="left: {hoverIdx * cw}%; width: {cw}%;"></div>
       {/if}
 
       <!-- Bars row — one flex column per datum -->
-      <div class="absolute inset-0 flex items-stretch">
+      <div class="hc-bars">
         {#each data as d, i}
           {@const t = d.tone ?? 'mid'}
-          <div class="flex-1 relative cursor-help hc-cell"
+          {@const isHover = hoverIdx === i}
+          <div class="hc-cell"
+               class:dim={hoverIdx != null && !isHover}
                onmouseenter={(e) => onEnter(i, e)}
                onmouseleave={onLeave}>
             {#if d.value != null}
               {#if mode === 'bar-pct'}
                 {@const barH = Math.max(2, (d.value / (yMax || 1)) * 100)}
-                <div class="hc-bar {toneClass(t)} {d.dim ? 'opacity-25' : hoverIdx === i ? 'opacity-100' : 'opacity-80'}"
+                <div class="hc-bar {toneClass(t)} {d.dim ? 'sample-dim' : ''}"
+                     class:hover={isHover}
                      style="bottom: 0; height: {barH}%;"></div>
-                {#if !d.dim}
-                  <div class="hc-val {toneText(t)}" style="bottom: {barH}%;">{Math.round(d.value)}%</div>
+                {#if !d.dim && isHover}
+                  <div class="hc-val {toneText(t)}" style="bottom: {barH}%;">{d.value.toFixed(1)}%</div>
                 {/if}
               {:else}
                 <!-- cumulative: grow up from zero baseline for positive, down for negative -->
@@ -150,11 +162,20 @@
                 {@const vTop = yPct(d.value)}
                 {@const posTop = Math.min(vTop, zeroTop)}
                 {@const barH = Math.abs(vTop - zeroTop)}
-                <div class="hc-bar {d.value >= 0 ? 'bg-accent-bull' : 'bg-accent-bear'} {d.dim ? 'opacity-25' : hoverIdx === i ? 'opacity-100' : 'opacity-80'}"
+                {@const isPos = d.value >= 0}
+                <div class="hc-bar {isPos ? 'bg-accent-bull' : 'bg-accent-bear'} {d.dim ? 'sample-dim' : ''}"
+                     class:hover={isHover}
+                     class:negative={!isPos}
                      style="top: {posTop}%; height: {barH}%;"></div>
+                {#if isHover}
+                  <div class="hc-val {isPos ? 'text-accent-bull' : 'text-accent-bear'}"
+                       style={isPos ? `bottom: ${100 - vTop}%;` : `top: ${vTop}%;`}>
+                    {isPos ? '+' : ''}{d.value}
+                  </div>
+                {/if}
               {/if}
             {:else}
-              <div class="hc-bar bg-ink-dim/20" style="bottom: 0; height: 2px;"></div>
+              <div class="hc-empty"></div>
             {/if}
           </div>
         {/each}
@@ -163,12 +184,12 @@
   </div>
 
   <!-- X-axis label row -->
-  <div class="flex mt-1" style="padding-left: {AXIS_W}px;">
-    {#each data as d}
-      <div class="flex-1 flex flex-col items-center text-center leading-tight">
-        <div class="text-[9px] text-ink-muted num">{d.label}</div>
+  <div class="hc-xaxis" style="padding-left: {AXIS_W}px;">
+    {#each data as d, i}
+      <div class="hc-xtick" class:hover={hoverIdx === i}>
+        <div class="hc-xlabel">{d.label}</div>
         {#if d.subLabel}
-          <div class="text-[8px] leading-none px-1 rounded {d.subLabel.kind === 'expiry' ? 'text-accent-info bg-accent-info/10' : 'text-ink-dim'}"
+          <div class="hc-xsub" class:expiry={d.subLabel.kind === 'expiry'}
                title={d.subLabel.help}>
             {d.subLabel.text}
           </div>
@@ -202,67 +223,260 @@
 </div>
 
 <style>
+  /* ───── Root + body layout ───── */
   .hc-root { position: relative; }
-  .hc-yaxis { font-size: 9px; color: #8b949e; font-variant-numeric: tabular-nums; }
+  .hc-body { display: flex; }
+
+  /* ───── Y-axis (left) ───── */
+  .hc-yaxis {
+    position: relative;
+    font-size: 10px;
+    color: #8b949e;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
   .hc-yl {
     position: absolute;
-    right: 6px;
+    right: 8px;
     transform: translateY(-50%);
     line-height: 1;
-    padding-right: 2px;
+    letter-spacing: 0.2px;
   }
-  .hc-plot { min-width: 0; }
-  .hc-cell { min-width: 0; }
-  .hc-cell + .hc-cell { margin-left: 2px; }
+
+  /* ───── Plot area (right of y-axis) ───── */
+  .hc-plot {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,0.008) 0%, rgba(0,0,0,0.15) 100%),
+      rgba(0, 0, 0, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.04);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  /* Horizontal gridlines rendered as absolute divs */
+  .hc-gridline {
+    position: absolute;
+    left: 0; right: 0;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.05);
+    pointer-events: none;
+  }
+  .hc-gridline.zero {
+    background: rgba(255, 255, 255, 0.18);
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
+  }
+
+  /* Baseline (e.g. 50% WR) — dashed with a floating end-cap chip */
+  .hc-baseline {
+    position: absolute;
+    left: 0; right: 0;
+    border-top: 1px dashed rgba(88, 166, 255, 0.55);
+    pointer-events: none;
+  }
+  .hc-baseline-chip {
+    position: absolute;
+    right: 4px;
+    transform: translateY(-50%);
+    font-size: 9px;
+    font-weight: 700;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    color: #58a6ff;
+    background: #161b22;
+    padding: 1px 5px;
+    border-radius: 3px;
+    border: 1px solid rgba(88, 166, 255, 0.35);
+    line-height: 1;
+    pointer-events: none;
+    letter-spacing: 0.2px;
+  }
+
+  /* Hovered-column vertical tint */
+  .hc-colhover {
+    position: absolute;
+    top: 0; bottom: 0;
+    background: linear-gradient(180deg, rgba(88, 166, 255, 0.10), rgba(88, 166, 255, 0.02));
+    pointer-events: none;
+    transition: left 0.15s ease;
+  }
+
+  /* ───── Bars ───── */
+  .hc-bars {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: stretch;
+  }
+  .hc-cell {
+    flex: 1;
+    min-width: 0;
+    position: relative;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+  .hc-cell.dim .hc-bar:not(.hover) { opacity: 0.35 !important; }
+  .hc-cell + .hc-cell { margin-left: 1px; }
+
+  /* Bar — gradient fill + top-only rounding + drop shadow on hover */
   .hc-bar {
     position: absolute;
-    left: 8%;
-    right: 8%;
-    border-radius: 3px 3px 0 0;
-    transition: opacity 0.12s ease;
+    left: 14%;
+    right: 14%;
     min-height: 1px;
+    border-radius: 4px 4px 0 0;
+    opacity: 0.82;
+    transition: opacity 0.15s ease, filter 0.15s ease, transform 0.15s ease;
+    background-repeat: no-repeat;
   }
-  .hc-cell:hover .hc-bar { opacity: 1 !important; }
+  /* Gradient overlays — vertical fade from strong color at top to muted at bottom */
+  .hc-bar.bg-accent-bull {
+    background-image: linear-gradient(180deg, rgba(20, 214, 138, 1.00) 0%, rgba(20, 214, 138, 0.55) 100%);
+    background-color: transparent;
+  }
+  .hc-bar.bg-accent-bear {
+    background-image: linear-gradient(180deg, rgba(248, 81, 73, 1.00) 0%, rgba(248, 81, 73, 0.55) 100%);
+    background-color: transparent;
+  }
+  .hc-bar.bg-accent-warn {
+    background-image: linear-gradient(180deg, rgba(255, 181, 71, 1.00) 0%, rgba(255, 181, 71, 0.55) 100%);
+    background-color: transparent;
+  }
+  /* Cumulative-mode negative bars flip the gradient so the color is stronger
+     at the BOTTOM (they grow downward from zero). */
+  .hc-bar.negative {
+    border-radius: 0 0 4px 4px;
+    background-image: linear-gradient(180deg, rgba(248, 81, 73, 0.55) 0%, rgba(248, 81, 73, 1.00) 100%) !important;
+  }
+  .hc-bar.hover {
+    opacity: 1 !important;
+    filter: brightness(1.10) drop-shadow(0 2px 6px rgba(0,0,0,0.45));
+    transform: scaleY(1.02);
+    transform-origin: bottom;
+  }
+  .hc-bar.negative.hover { transform-origin: top; }
+  .hc-bar.sample-dim { opacity: 0.25; filter: saturate(0.5); }
+
+  /* Empty-column marker (no data for the bucket) */
+  .hc-empty {
+    position: absolute;
+    bottom: 0; left: 20%; right: 20%;
+    height: 2px;
+    background: rgba(139, 148, 158, 0.35);
+    border-radius: 1px;
+  }
+
+  /* Value label above bar (hover-only) */
   .hc-val {
     position: absolute;
     left: 0; right: 0;
     text-align: center;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 700;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
     font-variant-numeric: tabular-nums;
     line-height: 1;
-    margin-bottom: 2px;
+    margin-bottom: 4px;
+    padding: 2px 4px;
     pointer-events: none;
     transform: translateY(-100%);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+    letter-spacing: 0.2px;
   }
 
-  /* Floating tooltip — anchored above the hovered cell */
+  /* ───── X-axis labels ───── */
+  .hc-xaxis {
+    display: flex;
+    margin-top: 6px;
+  }
+  .hc-xtick {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+    line-height: 1.1;
+    color: #8b949e;
+    transition: color 0.12s ease;
+  }
+  .hc-xtick.hover .hc-xlabel { color: #c9d1d9; font-weight: 700; }
+  .hc-xlabel {
+    font-size: 10px;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.2px;
+  }
+  .hc-xsub {
+    display: inline-block;
+    margin-top: 2px;
+    font-size: 8px;
+    padding: 1px 4px;
+    border-radius: 2px;
+    line-height: 1.2;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    color: #8b949e;
+    background: rgba(139, 148, 158, 0.08);
+  }
+  .hc-xsub.expiry {
+    color: #58a6ff;
+    background: rgba(88, 166, 255, 0.12);
+    border: 0.5px solid rgba(88, 166, 255, 0.30);
+    font-weight: 600;
+  }
+
+  /* ───── Floating tooltip ───── */
   .hc-tip {
     position: absolute;
     transform: translate(-50%, -100%);
     background: #0a0d12;
     border: 1px solid #30363d;
     border-radius: 6px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.04) inset;
-    padding: 8px 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    padding: 8px 12px;
     font-family: ui-monospace, 'SF Mono', Menlo, monospace;
     font-size: 11px;
     color: #c9d1d9;
     pointer-events: none;
     z-index: 40;
     white-space: nowrap;
-    animation: hc-tip-in 0.12s ease-out;
+    animation: hc-tip-in 0.14s ease-out;
   }
   @keyframes hc-tip-in {
-    from { opacity: 0; transform: translate(-50%, calc(-100% + 4px)); }
+    from { opacity: 0; transform: translate(-50%, calc(-100% + 6px)); }
     to   { opacity: 1; transform: translate(-50%, -100%); }
+  }
+  /* Little pointer arrow at the bottom of the tooltip */
+  .hc-tip::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: -6px;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-top: 6px solid #30363d;
+  }
+  .hc-tip::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: -5px;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 5px solid #0a0d12;
+    z-index: 1;
   }
   .hc-tip-title {
     font-size: 10px;
     font-weight: 700;
     color: #58a6ff;
-    margin-bottom: 4px;
-    padding-bottom: 4px;
+    margin-bottom: 5px;
+    padding-bottom: 5px;
     border-bottom: 1px dashed #30363d;
     letter-spacing: 0.3px;
   }
@@ -273,7 +487,7 @@
     font-size: 9px;
     text-transform: uppercase;
     letter-spacing: 0.4px;
-    padding-right: 10px;
+    padding-right: 14px;
     font-weight: 600;
   }
   .hc-tip-v {
