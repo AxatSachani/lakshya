@@ -108,6 +108,27 @@ export interface ArchiveSummary {
   t2_capture_pct: number | null;
   trail_would_have_won: number; trail_would_have_lost: number;
   by_symbol: Array<{ symbol: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null; avg_mae: number | null }>;
+  // ── V3 deep insights (all optional so an older archive server can still serve summary) ──
+  by_confidence?: Array<{ confidence: string; total: number; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
+  by_direction_confidence?: Array<{ trade_type: 'CE_buy' | 'PE_buy'; confidence: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
+  by_hour?: Array<{ hour: number; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
+  mfe_distribution?: Array<{ range: string; label: string; count: number; pct: number }>;
+  mae_distribution?: Array<{ range: string; label: string; count: number; pct: number }>;
+  trail_impact?: {
+    sl_saved_count: number;
+    sl_avg_recovery_pct: number | null;
+    win_cut_short_count: number;
+    trail_rode_count: number;
+    trail_hit_count: number;
+  };
+  near_miss_spotlight?: Array<{
+    id: number; symbol: string; trade_type: 'CE_buy' | 'PE_buy'; confidence: string | null;
+    entry_price: number | null; mfe_price: number | null; mfe_pct: number | null;
+    exit_price: number | null; mae_pct: number | null;
+    bars_to_mfe: number | null; bars_to_outcome: number | null;
+    trail_status: string | null; trail_price: number | null;
+  }>;
+  calibration_health?: { state: 'monotonic' | 'flat' | 'inverted' | 'unknown'; message: string | null };
 }
 
 export interface SlCauseRow {
