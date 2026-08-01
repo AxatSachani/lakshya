@@ -1,9 +1,12 @@
 <script lang="ts">
-  // History — full port of legacy /history.html V3 insights, plus grid/list view toggle.
+  // History — comprehensive insights dashboard. Every panel keys off the
+  // same filter set (date range / status / symbol / trade / confidence)
+  // so the whole surface always shows one cohort.
   //
-  // Data source is the same /api/archive/{ideas,summary} endpoints. The summary
-  // already returns every insight the legacy page had; this component just
-  // renders them idiomatically in V2 styling.
+  // Every field, section header, chip, and cell has a `title` tooltip
+  // explaining what it means. Layout is optimized for information
+  // density: no panel wastes space on decoration, and secondary detail
+  // sits in tooltips rather than always-visible text.
 
   import { onMount } from 'svelte';
   import { market, type ArchiveQuery, type ArchiveSummary } from '$lib/api/market';
@@ -13,21 +16,45 @@
   import IdeasTable from '$lib/components/history/IdeasTable.svelte';
 
   const PRESETS: Array<{ label: string; days: number }> = [
-    { label: '7d', days: 7 },
-    { label: '30d', days: 30 },
-    { label: '90d', days: 90 },
+    { label: '7d', days: 7 }, { label: '30d', days: 30 }, { label: '90d', days: 90 },
   ];
   const STATUS_OPTIONS = ['open', 'followed', 'hit_t1', 'hit_t2', 'hit_stop', 'dismissed'];
   const SYMBOL_OPTIONS = ['', 'NIFTY', 'BANKNIFTY', 'SENSEX'];
   const TRADE_OPTIONS: Array<'' | 'CE_buy' | 'PE_buy'> = ['', 'CE_buy', 'PE_buy'];
   const CONF_OPTIONS = ['High', 'Medium', 'Low'];
 
-  const SMALL_N = 5;                        // WR below this sample size → grey
+  const SMALL_N = 5;              // WR below this sample size → grey
   const VIEW_KEY = 'history.view.v1';
 
-  function isoDaysAgo(n: number): string {
-    return new Date(Date.now() - n * 86400 * 1000).toISOString().slice(0, 10);
-  }
+  // Friendly labels + tooltips for domain-specific SL causes / IV regimes /
+  // Max Pain biases — hover any pill to see the interpretation.
+  const SL_CAUSE_LABEL: Record<string, { label: string; help: string }> = {
+    noise_stop:                  { label: 'Noise stop',        help: 'Hit SL within a few bars with no meaningful excursion. Entry was probably against the tape or right into a reversal.' },
+    thesis_invalidated_pre_sl:   { label: 'Thesis invalidated', help: 'A structural signal (VWAP break, EMA cross, invalidation level) fired before SL — the setup died first, then SL just cleaned up.' },
+    follow_through_failed:       { label: 'Follow-through failed', help: 'Trade moved in favour briefly but the anticipated continuation never came — momentum stalled and reversed.' },
+    session_edge:                { label: 'Session edge',       help: 'SL hit near session edge (open/close) — usually gap risk or last-hour liquidation, not the setup itself.' },
+    mp_snap:                     { label: 'Max Pain snap',      help: 'Price snapped back toward Max Pain — the gamma/pin dynamic overrode the directional bias.' },
+    unknown:                     { label: 'Unknown',            help: 'SL cause not tagged (older labeler runs or missing data).' },
+  };
+  const IV_REGIME_HELP: Record<string, string> = {
+    high:     'ATM IV in top decile — high premium expansion risk; naked long buys pay for volatility.',
+    elevated: 'ATM IV above trailing avg — options are richer than usual.',
+    normal:   'ATM IV near trailing avg — baseline conditions.',
+    low:      'ATM IV in bottom decile — options are cheap; asymmetric payoff for long buys.',
+    unknown:  'IV regime not tagged at emit.',
+  };
+  const MP_BIAS_HELP: Record<string, string> = {
+    tailwind: 'Max Pain sits with the trade direction — pinning dynamics help the position.',
+    headwind: 'Max Pain sits against the trade — theta drag toward the pin.',
+    neutral:  'Max Pain roughly equidistant — no gamma tailwind or headwind.',
+    unknown:  'Max Pain bias not tagged at emit.',
+  };
+  const ENGINE_HELP: Record<string, string> = {
+    v1: 'V1 — momentum-confirmation engine. Emits when 5m/15m/1H stack confirms bias.',
+    v2: 'V2 — two-stage anticipation engine. Watchlist scorer (OI/tape/basis/breadth) + structural trigger (pullback/FVG/OB/level reclaim).',
+  };
+
+  function isoDaysAgo(n: number): string { return new Date(Date.now() - n * 86400 * 1000).toISOString().slice(0, 10); }
   function todayIso(): string { return new Date().toISOString().slice(0, 10); }
 
   // ── Query state ─────────────────────────────────────────
@@ -64,8 +91,7 @@
   // ── Filter helpers ──────────────────────────────────────
   function applyPreset(days: number) {
     activePreset = days;
-    from = isoDaysAgo(days);
-    to   = todayIso();
+    from = isoDaysAgo(days); to = todayIso();
     void load();
   }
   function toggleSet(s: Set<string>, val: string): Set<string> {
@@ -74,44 +100,28 @@
     return n;
   }
   function filterSymbol(sym: string) { symbol = sym; void load(); }
-  function filterConfidence(c: string) {
-    if (!CONF_OPTIONS.includes(c)) return;
-    selectedConf = new Set([c]);
-    void load();
-  }
-  function filterDirConf(t: 'CE_buy' | 'PE_buy', c: string) {
-    trade = t;
-    selectedConf = new Set([c]);
-    void load();
-  }
+  function filterConfidence(c: string) { if (!CONF_OPTIONS.includes(c)) return; selectedConf = new Set([c]); void load(); }
+  function filterDirConf(t: 'CE_buy' | 'PE_buy', c: string) { trade = t; selectedConf = new Set([c]); void load(); }
 
   async function load() {
     loading = true; err = null;
     const q: ArchiveQuery = {
       from, to,
       status: selectedStatuses.size ? [...selectedStatuses] : undefined,
-      symbol: symbol || undefined,
-      trade: trade || undefined,
+      symbol: symbol || undefined, trade: trade || undefined,
       confidence: selectedConf.size ? [...selectedConf] : undefined,
-      excludeToday,
-      limit: 2000,
+      excludeToday, limit: 2000,
     };
     try {
-      const [ir, sr] = await Promise.all([
-        market.archiveIdeas(q),
-        market.archiveSummary(q),
-      ]);
+      const [ir, sr] = await Promise.all([market.archiveIdeas(q), market.archiveSummary(q)]);
       ideas = ir.ideas || [];
       summary = sr;
       lastLoadAt = Date.now();
-    } catch (e) {
-      err = (e as Error).message;
-    } finally {
-      loading = false;
-    }
+    } catch (e) { err = (e as Error).message; }
+    finally { loading = false; }
   }
 
-  // ── Rendering helpers (mirrors legacy JS) ───────────────
+  // ── Formatting helpers ──────────────────────────────────
   function winRateTone(pct: number | null | undefined, closed: number): 'good' | 'bad' | 'mid' {
     if (pct == null || closed < SMALL_N) return 'mid';
     if (pct >= 55) return 'good';
@@ -119,45 +129,55 @@
     return 'mid';
   }
   function toneClass(tone: 'good' | 'bad' | 'mid'): string {
-    return tone === 'good' ? 'text-accent-bull'
-      : tone === 'bad'  ? 'text-accent-bear'
-      : 'text-accent-warn';
+    return tone === 'good' ? 'text-accent-bull' : tone === 'bad' ? 'text-accent-bear' : 'text-accent-warn';
   }
   function toneBg(tone: 'good' | 'bad' | 'mid'): string {
-    return tone === 'good' ? 'bg-accent-bull'
-      : tone === 'bad'  ? 'bg-accent-bear'
-      : 'bg-accent-warn';
+    return tone === 'good' ? 'bg-accent-bull' : tone === 'bad' ? 'bg-accent-bear' : 'bg-accent-warn';
   }
   function fmtSignedPct(n: number | null | undefined, d = 1): string {
     if (n == null || !Number.isFinite(n)) return '—';
     return (n >= 0 ? '+' : '') + n.toFixed(d) + '%';
   }
+  function fmtMinutes(m: number | null | undefined): string {
+    if (m == null) return '—';
+    if (m < 60) return `${m}m`;
+    const h = Math.floor(m / 60);
+    const rest = m % 60;
+    return rest ? `${h}h ${rest}m` : `${h}h`;
+  }
+  function fmtIstDate(iso?: string | null): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
+  }
 
-  // ── Alert strip derived from summary state ──────────────
-  type Alert = { kind: 'good' | 'bad' | 'warn'; icon: string; label: string; body: string };
-  let alerts = $derived.by<Alert[]>(() => {
+  // ── Derived: compact alert chips (was 3 full-width boxes) ─
+  type Chip = { tone: 'good' | 'bad' | 'warn'; icon: string; label: string; help: string };
+  let chips = $derived.by<Chip[]>(() => {
     if (!summary) return [];
-    const a: Alert[] = [];
+    const out: Chip[] = [];
     const cal = summary.calibration_health;
-    if (cal?.state === 'inverted') a.push({ kind: 'bad',  icon: '🚨', label: 'Confidence inverted',       body: cal.message || '' });
-    else if (cal?.state === 'flat')     a.push({ kind: 'warn', icon: '⚠',  label: 'Tiers not differentiating', body: cal.message || '' });
-    else if (cal?.state === 'monotonic') a.push({ kind: 'good', icon: '✓',  label: 'Confidence tiers calibrated', body: cal.message || '' });
+    if (cal?.state === 'inverted')      out.push({ tone: 'bad',  icon: '🚨', label: 'Confidence inverted',       help: cal.message || '' });
+    else if (cal?.state === 'flat')     out.push({ tone: 'warn', icon: '⚠',  label: 'Tiers not differentiating', help: cal.message || '' });
+    else if (cal?.state === 'monotonic') out.push({ tone: 'good', icon: '✓',  label: 'Confidence calibrated',     help: cal.message || '' });
     if ((summary.near_misses || 0) > 0) {
-      a.push({
-        kind: 'warn', icon: '⚡',
-        label: `${summary.near_misses} near miss${summary.near_misses! > 1 ? 'es' : ''}`,
-        body: 'SL trades that came within 2% of T1 — would have been wins with tighter exits.',
-      });
+      out.push({ tone: 'warn', icon: '⚡', label: `${summary.near_misses} near miss${summary.near_misses! > 1 ? 'es' : ''}`,
+                 help: 'SL trades that came within 2% of T1 — would have been wins with tighter exits.' });
     }
     const ti = summary.trail_impact;
     if (ti && ti.sl_saved_count > 0) {
-      a.push({
-        kind: 'good', icon: '🎯',
-        label: `Trail would save ${ti.sl_saved_count} trades`,
-        body: `Avg recovery: +${ti.sl_avg_recovery_pct ?? '—'}% per saved trade. ${ti.win_cut_short_count} winners would have been cut short (net positive).`,
-      });
+      out.push({ tone: 'good', icon: '🎯', label: `Trail saves +${ti.sl_saved_count}`,
+                 help: `Avg recovery: +${ti.sl_avg_recovery_pct ?? '—'}% per saved trade. ${ti.win_cut_short_count} winners would have been cut short (net positive).` });
     }
-    return a;
+    // Followed-vs-labelled coverage — how much of your surface actually got labelled
+    if (summary.total && summary.auto_labelled != null) {
+      const pct = Math.round((summary.auto_labelled / summary.total) * 100);
+      out.push({ tone: pct >= 80 ? 'good' : pct >= 50 ? 'warn' : 'bad', icon: '🧪',
+                 label: `${pct}% auto-labelled`,
+                 help: `${summary.auto_labelled} of ${summary.total} ideas have a labeled outcome. Unlabelled = expired data window (>5d old with no 1m candles) or scanner didn't record entry.` });
+    }
+    return out;
   });
 
   // ── CSV export ──────────────────────────────────────────
@@ -191,55 +211,52 @@
     URL.revokeObjectURL(url);
   }
 
-  // ── Derived KPIs for the headline strip ─────────────────
-  let hlWr    = $derived(summary?.auto_win_rate_pct);
-  let hlMfe   = $derived(summary?.avg_mfe_pct);
-  let hlMae   = $derived(summary?.avg_mae_pct);
-  let hlWinMin  = $derived(summary?.avg_win_minutes);
-  let hlLossMin = $derived(summary?.avg_loss_minutes);
+  // Equity curve max/min for sparkline scaling.
+  let eqMax = $derived(Math.max(0, ...((summary?.equity_curve || []).map((d) => d.cumulative_net))));
+  let eqMin = $derived(Math.min(0, ...((summary?.equity_curve || []).map((d) => d.cumulative_net))));
+  let eqRange = $derived(eqMax - eqMin || 1);
 </script>
 
-<div class="px-4 py-4 space-y-4">
-  <!-- Header -->
+<div class="px-4 py-3 space-y-3">
+  <!-- ═════ HEADER ═════ -->
   <div class="flex items-center gap-3 flex-wrap">
-    <h1 class="text-lg font-semibold">History</h1>
+    <h1 class="text-lg font-semibold" title="Idea archive — every scanner emission ever, with auto-labelled counterfactual outcomes.">History</h1>
     {#if summary}
-      <span class="text-[10px] text-ink-dim">{summary.total} ideas · {summary.wins} wins · {summary.losses} losses</span>
+      <span class="text-[10px] text-ink-dim" title="Ideas in the current filter · manual W/L totals">
+        {summary.total} ideas · {summary.wins} W · {summary.losses} L
+      </span>
     {/if}
     {#if lastLoadAt}
-      <span class="text-[10px] text-ink-dim">loaded {new Date(lastLoadAt).toLocaleTimeString('en-IN', { hour12: false })}</span>
+      <span class="text-[10px] text-ink-dim" title="Local time this page last fetched from the archive.">
+        loaded {new Date(lastLoadAt).toLocaleTimeString('en-IN', { hour12: false })}
+      </span>
     {/if}
-
-    <!-- View toggle -->
     <div class="ml-auto flex items-center gap-1">
       <span class="text-[10px] text-ink-dim mr-1">View</span>
       <button
         class="text-[11px] px-2 py-1 rounded border transition-colors {viewMode === 'grid' ? 'border-accent-info/40 bg-accent-info/10 text-accent-info' : 'border-line text-ink-muted hover:text-ink hover:bg-bg-700/50'}"
-        onclick={() => setView('grid')}
-        title="Grid view — visual tiles"
-      >▦ Grid</button>
+        onclick={() => setView('grid')} title="Grid view — one card per idea. Faster visual scan.">▦ Grid</button>
       <button
         class="text-[11px] px-2 py-1 rounded border transition-colors {viewMode === 'list' ? 'border-accent-info/40 bg-accent-info/10 text-accent-info' : 'border-line text-ink-muted hover:text-ink hover:bg-bg-700/50'}"
-        onclick={() => setView('list')}
-        title="List view — scannable table with all key numbers"
-      >☰ List</button>
+        onclick={() => setView('list')} title="List view — dense table with all numbers side-by-side.">☰ List</button>
     </div>
-
-    <button class="btn text-xs" onclick={() => load()} disabled={loading}>
+    <button class="btn text-xs" onclick={() => load()} disabled={loading} title="Re-fetch ideas + summary for the current filter set.">
       {loading ? 'Loading…' : 'Refresh'}
     </button>
-    <button class="btn text-xs" onclick={exportCsv} disabled={!ideas.length}>Export CSV ({ideas.length})</button>
+    <button class="btn text-xs" onclick={exportCsv} disabled={!ideas.length}
+            title="Download visible ideas as CSV with every auto-label field. Use for offline analysis or ML training.">
+      Export CSV ({ideas.length})
+    </button>
   </div>
 
-  <!-- Filter panel -->
+  <!-- ═════ FILTER PANEL ═════ -->
   <section class="card p-3 space-y-2">
     <div class="flex items-center gap-2 flex-wrap">
-      <span class="text-[10px] uppercase tracking-wider text-ink-muted">Range</span>
+      <span class="text-[10px] uppercase tracking-wider text-ink-muted" title="Date range applied to every panel below.">Range</span>
       {#each PRESETS as p}
         <button
           class="text-[10px] px-2 py-1 rounded transition-colors {activePreset === p.days ? 'bg-accent-info/15 text-accent-info' : 'text-ink-muted hover:text-ink hover:bg-bg-700/50'}"
-          onclick={() => applyPreset(p.days)}
-        >Last {p.label}</button>
+          onclick={() => applyPreset(p.days)}>Last {p.label}</button>
       {/each}
       <span class="text-[10px] text-ink-dim">or</span>
       <label class="text-[10px] text-ink-muted">From
@@ -250,108 +267,171 @@
         <input type="date" bind:value={to} onchange={() => { activePreset = null; void load(); }}
                class="ml-1 bg-bg-800 border border-line text-ink text-[11px] rounded px-1.5 py-0.5" />
       </label>
-      <label class="text-[10px] text-ink-muted flex items-center gap-1">
+      <label class="text-[10px] text-ink-muted flex items-center gap-1"
+             title="Hide today's date so mid-day stats don't fluctuate as new ideas resolve.">
         <input type="checkbox" bind:checked={excludeToday} onchange={() => load()} class="accent-accent-info" />
         exclude today
       </label>
     </div>
 
     <div class="flex items-center gap-3 flex-wrap">
-      <span class="text-[10px] uppercase tracking-wider text-ink-muted">Status</span>
+      <span class="text-[10px] uppercase tracking-wider text-ink-muted" title="Your manual decision status: open / followed / dismissed, or terminal outcome you marked.">Status</span>
       {#each STATUS_OPTIONS as s}
         {@const on = selectedStatuses.has(s)}
-        <button
-          class="text-[10px] px-1.5 py-0.5 rounded border transition-colors {on ? 'border-accent-info/40 bg-accent-info/10 text-accent-info' : 'border-line text-ink-muted hover:text-ink hover:bg-bg-700/50'}"
-          onclick={() => { selectedStatuses = toggleSet(selectedStatuses, s); void load(); }}
-        >{s}</button>
+        <button class="text-[10px] px-1.5 py-0.5 rounded border transition-colors {on ? 'border-accent-info/40 bg-accent-info/10 text-accent-info' : 'border-line text-ink-muted hover:text-ink hover:bg-bg-700/50'}"
+                onclick={() => { selectedStatuses = toggleSet(selectedStatuses, s); void load(); }}>{s}</button>
       {/each}
-
       <span class="text-[10px] uppercase tracking-wider text-ink-muted ml-2">Symbol</span>
       <select bind:value={symbol} onchange={() => load()} class="bg-bg-800 border border-line text-ink text-[11px] rounded px-1.5 py-0.5">
-        {#each SYMBOL_OPTIONS as s}
-          <option value={s}>{s || 'all'}</option>
-        {/each}
+        {#each SYMBOL_OPTIONS as s}<option value={s}>{s || 'all'}</option>{/each}
       </select>
-
       <span class="text-[10px] uppercase tracking-wider text-ink-muted">Trade</span>
       <select bind:value={trade} onchange={() => load()} class="bg-bg-800 border border-line text-ink text-[11px] rounded px-1.5 py-0.5">
-        {#each TRADE_OPTIONS as t}
-          <option value={t}>{t || 'all'}</option>
-        {/each}
+        {#each TRADE_OPTIONS as t}<option value={t}>{t || 'all'}</option>{/each}
       </select>
-
       <span class="text-[10px] uppercase tracking-wider text-ink-muted">Conf</span>
       {#each CONF_OPTIONS as c}
         {@const on = selectedConf.has(c)}
-        <button
-          class="text-[10px] px-1.5 py-0.5 rounded border transition-colors {on ? 'border-accent-info/40 bg-accent-info/10 text-accent-info' : 'border-line text-ink-muted hover:text-ink hover:bg-bg-700/50'}"
-          onclick={() => { selectedConf = toggleSet(selectedConf, c); void load(); }}
-        >{c}</button>
+        <button class="text-[10px] px-1.5 py-0.5 rounded border transition-colors {on ? 'border-accent-info/40 bg-accent-info/10 text-accent-info' : 'border-line text-ink-muted hover:text-ink hover:bg-bg-700/50'}"
+                onclick={() => { selectedConf = toggleSet(selectedConf, c); void load(); }}>{c}</button>
       {/each}
     </div>
   </section>
 
-  {#if err}
-    <div class="card p-3 text-[11px] text-accent-bear">{err}</div>
-  {/if}
+  {#if err}<div class="card p-3 text-[11px] text-accent-bear">{err}</div>{/if}
 
   {#if summary}
-    <!-- ── HEADLINE — 4 KPIs ─────────────────────────────── -->
-    <section class="grid grid-cols-2 md:grid-cols-4 gap-2">
-      <div class="card p-3" title="Auto-labeler outcome: wins / (wins + losses). Excludes never-triggered and expired.">
-        <div class="text-[9px] uppercase text-ink-muted mb-0.5 flex items-center gap-1">🎯 Auto-label Win Rate</div>
-        <div class="num text-2xl font-semibold {hlWr != null && hlWr >= 45 ? 'text-accent-bull' : 'text-accent-warn'}">
-          {hlWr != null ? hlWr.toFixed(1) + '%' : '—'}
-        </div>
-        <div class="text-[10px] text-ink-dim mt-0.5">
-          {summary.auto_labelled ? `${summary.auto_wins} W / ${summary.auto_losses} L · ${summary.auto_labelled} labelled` : 'run auto-label to populate'}
-        </div>
+    <!-- ═════ COMPACT METRIC STRIP (was 4 large tiles → 8 dense tiles) ═════ -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-2">
+      <div class="card p-2" title="Total ideas the scanner emitted in this filter range.">
+        <div class="text-[9px] uppercase text-ink-muted">Ideas</div>
+        <div class="num text-lg font-semibold text-ink leading-tight">{summary.total}</div>
+        <div class="text-[9px] text-ink-dim">{summary.auto_labelled} labelled</div>
       </div>
-
-      <div class="card p-3" title="Max Favorable Excursion — how far in-the-money the average trade got before terminal outcome.">
-        <div class="text-[9px] uppercase text-ink-muted mb-0.5 flex items-center gap-1">📈 Avg Peak Return</div>
-        <div class="num text-2xl font-semibold text-accent-bull">
-          {hlMfe != null ? (hlMfe >= 0 ? '+' : '') + hlMfe.toFixed(1) + '%' : '—'}
+      <div class="card p-2" title="Auto-labeler win rate = wins / (wins + losses). Excludes never-triggered and expired ideas. This is the trader-neutral view.">
+        <div class="text-[9px] uppercase text-ink-muted">🎯 Auto WR</div>
+        <div class="num text-lg font-semibold leading-tight {summary.auto_win_rate_pct != null && summary.auto_win_rate_pct >= 45 ? 'text-accent-bull' : 'text-accent-warn'}">
+          {summary.auto_win_rate_pct != null ? summary.auto_win_rate_pct.toFixed(1) + '%' : '—'}
         </div>
-        <div class="text-[10px] text-ink-dim mt-0.5">MFE across entered trades</div>
+        <div class="text-[9px] text-ink-dim">{summary.auto_wins}W / {summary.auto_losses}L</div>
       </div>
-
-      <div class="card p-3" title="Max Adverse Excursion — the deepest drawdown each trade endured before terminal.">
-        <div class="text-[9px] uppercase text-ink-muted mb-0.5 flex items-center gap-1">📉 Avg Drawdown</div>
-        <div class="num text-2xl font-semibold text-accent-bear">
-          {hlMae != null ? hlMae.toFixed(1) + '%' : '—'}
-        </div>
-        <div class="text-[10px] text-ink-dim mt-0.5">MAE across entered trades</div>
+      <div class="card p-2" title="Max Favorable Excursion — how far in-the-money the average trade got before terminal. Larger MFE = more room for partial booking.">
+        <div class="text-[9px] uppercase text-ink-muted">📈 Avg MFE</div>
+        <div class="num text-lg font-semibold text-accent-bull leading-tight">{fmtSignedPct(summary.avg_mfe_pct)}</div>
+        <div class="text-[9px] text-ink-dim">peak return</div>
       </div>
-
-      <div class="card p-3" title="Average minutes from entry to terminal outcome. Format wins / losses. Healthy: wins << losses.">
-        <div class="text-[9px] uppercase text-ink-muted mb-0.5 flex items-center gap-1">⏱ Avg Time to Outcome</div>
-        <div class="num text-2xl font-semibold text-ink">
-          {hlWinMin ?? '—'}m <span class="text-ink-dim mx-0.5">/</span> {hlLossMin ?? '—'}m
+      <div class="card p-2" title="Max Adverse Excursion — deepest drawdown each trade endured before terminal. If |MAE| > your stop %, trades are taking too much pain.">
+        <div class="text-[9px] uppercase text-ink-muted">📉 Avg MAE</div>
+        <div class="num text-lg font-semibold text-accent-bear leading-tight">{summary.avg_mae_pct != null ? summary.avg_mae_pct.toFixed(1) + '%' : '—'}</div>
+        <div class="text-[9px] text-ink-dim">peak drawdown</div>
+      </div>
+      <div class="card p-2" title="Of the trades that hit T1, what % continued to T2? Higher = leaving less on the table by booking early.">
+        <div class="text-[9px] uppercase text-ink-muted">T2 capture</div>
+        <div class="num text-lg font-semibold text-accent-info leading-tight">{summary.t2_capture_pct != null ? summary.t2_capture_pct.toFixed(1) + '%' : '—'}</div>
+        <div class="text-[9px] text-ink-dim">T2 / (T1+T2)</div>
+      </div>
+      <div class="card p-2" title="Average minutes from entry to terminal outcome. Wins should be << losses (winners exit fast at T1, losers drag to SL). If inverted, hold-time is misallocated.">
+        <div class="text-[9px] uppercase text-ink-muted">⏱ Time W/L</div>
+        <div class="num text-lg font-semibold text-ink leading-tight">
+          <span title="Avg minutes to win">{fmtMinutes(summary.avg_win_minutes)}</span>
+          <span class="text-ink-dim mx-0.5">/</span>
+          <span title="Avg minutes to loss">{fmtMinutes(summary.avg_loss_minutes)}</span>
         </div>
-        <div class="text-[10px] text-ink-dim mt-0.5">wins / losses · T2 capture {summary.t2_capture_pct ?? '—'}%</div>
+        <div class="text-[9px] text-ink-dim">wins / losses</div>
+      </div>
+      <div class="card p-2" title="Manual win rate = your (hit_t1 + hit_t2) / (marked wins + losses). Only counts trades where you actively marked terminal outcomes.">
+        <div class="text-[9px] uppercase text-ink-muted">Manual WR</div>
+        <div class="num text-lg font-semibold leading-tight {summary.win_rate_pct != null && summary.win_rate_pct >= 45 ? 'text-accent-bull' : 'text-accent-warn'}">
+          {summary.win_rate_pct != null ? summary.win_rate_pct.toFixed(1) + '%' : '—'}
+        </div>
+        <div class="text-[9px] text-ink-dim">{summary.wins}W / {summary.losses}L</div>
+      </div>
+      <div class="card p-2" title="Fraction of ideas you chose to follow (marked followed / total). Higher = looser filter; low = you're picky.">
+        <div class="text-[9px] uppercase text-ink-muted">Followed</div>
+        <div class="num text-lg font-semibold text-ink leading-tight">{summary.total ? Math.round(summary.followed / summary.total * 100) : 0}%</div>
+        <div class="text-[9px] text-ink-dim">{summary.followed} / {summary.total}</div>
       </div>
     </section>
 
-    <!-- ── ALERT STRIP ───────────────────────────────────── -->
-    {#if alerts.length}
-      <section class="space-y-1.5">
-        {#each alerts as a}
-          <div class="card p-2 flex items-start gap-2 border-l-2 {a.kind === 'bad' ? 'border-accent-bear' : a.kind === 'warn' ? 'border-accent-warn' : 'border-accent-bull'}">
-            <span class="text-base leading-none pt-0.5">{a.icon}</span>
-            <div class="text-[11px] flex-1">
-              <span class="font-semibold {a.kind === 'bad' ? 'text-accent-bear' : a.kind === 'warn' ? 'text-accent-warn' : 'text-accent-bull'}">{a.label}.</span>
-              <span class="text-ink-muted ml-1">{a.body}</span>
-            </div>
-          </div>
+    <!-- ═════ COMPACT ALERT CHIP BAR (was 3 full-width bordered boxes) ═════ -->
+    {#if chips.length}
+      <div class="card p-2 flex items-center gap-2 flex-wrap text-[11px]" title="Health signals — hover any chip for detail.">
+        <span class="text-[10px] uppercase text-ink-dim tracking-wider">Health</span>
+        {#each chips as c}
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px]
+            {c.tone === 'good' ? 'border-accent-bull/40 bg-accent-bull/10 text-accent-bull'
+             : c.tone === 'bad' ? 'border-accent-bear/40 bg-accent-bear/10 text-accent-bear'
+             : 'border-accent-warn/40 bg-accent-warn/10 text-accent-warn'}"
+                title={c.help}>
+            <span>{c.icon}</span>
+            <span class="font-medium">{c.label}</span>
+          </span>
         {/each}
-      </section>
+      </div>
     {/if}
 
-    <!-- ── PATTERN GRID 2×2 ───────────────────────────────── -->
-    <section class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-      <!-- Confidence calibration -->
-      <div class="card p-3">
+    <!-- ═════ DECISIONS STRIP (always visible; was collapsible) ═════ -->
+    <section class="card p-2" title="Your manual decisions vs the auto-labeler outcomes. Compare to see if you filtered well.">
+      <div class="grid grid-cols-2 md:grid-cols-6 lg:grid-cols-12 gap-1.5 text-[11px]">
+        <!-- Manual side -->
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Ideas you haven't marked yet.">
+          <div class="num text-base font-semibold text-ink">{summary.open}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Open</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Ideas you marked as followed (took the trade).">
+          <div class="num text-base font-semibold text-accent-info">{summary.followed}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Followed</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Ideas you marked hit_t1 or hit_t2 manually.">
+          <div class="num text-base font-semibold text-accent-bull">{summary.wins}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Man W</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Ideas you marked hit_stop manually.">
+          <div class="num text-base font-semibold text-accent-bear">{summary.losses}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Man L</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Ideas you passed on / dismissed.">
+          <div class="num text-base font-semibold text-ink-muted">{summary.dismissed}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Dismissed</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Ideas with a successful auto-label run.">
+          <div class="num text-base font-semibold text-ink">{summary.auto_labelled}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Labelled</div>
+        </div>
+        <!-- Auto side -->
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Auto-label found the trade would have hit T1 (first target) first.">
+          <div class="num text-base font-semibold text-accent-bull">{summary.auto_hit_t1}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Auto T1</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Auto-label found the trade would have hit T2 (extended target) — implies T1 hit too.">
+          <div class="num text-base font-semibold text-accent-bull">{summary.auto_hit_t2}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Auto T2</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Auto-label found the trade would have hit SL first.">
+          <div class="num text-base font-semibold text-accent-bear">{summary.auto_hit_sl}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Auto SL</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Auto-label ran out of window (expired) before hitting anything.">
+          <div class="num text-base font-semibold text-ink-muted">{summary.auto_expired}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Expired</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Entry price was never touched — the option premium never got to entry level. These aren't losses; the trade never triggered.">
+          <div class="num text-base font-semibold text-ink-muted">{summary.auto_never_triggered}</div>
+          <div class="text-[9px] uppercase text-ink-muted">Never Trig</div>
+        </div>
+        <div class="p-1.5 rounded bg-bg-800/40 text-center" title="Manual win rate = manual (T1+T2) / manual (W+L). Blank if no manual outcomes marked.">
+          <div class="num text-base font-semibold {summary.win_rate_pct != null && summary.win_rate_pct >= 45 ? 'text-accent-bull' : 'text-accent-warn'}">
+            {summary.win_rate_pct != null ? summary.win_rate_pct + '%' : '—'}
+          </div>
+          <div class="text-[9px] uppercase text-ink-muted">Man WR</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═════ PATTERN GRID (3 cols × 3 rows) ═════ -->
+    <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+      <!-- ── Confidence calibration ── -->
+      <div class="card p-3" title="Do High-tier setups actually beat Medium and Low? A healthy engine shows High > Medium > Low win rates. Inverted = confidence-assignment rules are broken.">
         <div class="flex items-baseline gap-2 mb-2">
           <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Confidence calibration</div>
           <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">are High setups actually better?</span>
@@ -365,12 +445,12 @@
             <thead>
               <tr class="text-[9px] uppercase text-ink-dim border-b border-line/30">
                 <th class="text-left py-1 font-medium">Tier</th>
-                <th class="text-right py-1 font-medium">Total</th>
-                <th class="text-right py-1 font-medium">Labelled</th>
-                <th class="text-right py-1 font-medium">W</th>
-                <th class="text-right py-1 font-medium">L</th>
-                <th class="text-right py-1 font-medium">Win Rate</th>
-                <th class="text-right py-1 font-medium">Avg MFE</th>
+                <th class="text-right py-1 font-medium" title="All ideas in this tier">Total</th>
+                <th class="text-right py-1 font-medium" title="Ideas with a labelled outcome">Lbl</th>
+                <th class="text-right py-1 font-medium" title="hit_t1 or hit_t2">W</th>
+                <th class="text-right py-1 font-medium" title="hit_sl">L</th>
+                <th class="text-right py-1 font-medium" title="W / (W+L). Delta vs cohort baseline shown when n≥5.">WR</th>
+                <th class="text-right py-1 font-medium" title="Avg Max Favorable Excursion — how big the peak got.">MFE</th>
               </tr>
             </thead>
             <tbody>
@@ -378,12 +458,10 @@
                 {@const closed = r.wins + r.losses}
                 {@const tone = winRateTone(r.win_rate_pct, closed)}
                 {@const delta = (r.win_rate_pct != null && baseline != null && closed >= SMALL_N) ? r.win_rate_pct - baseline : null}
-                <tr class="border-t border-line/20 hover:bg-bg-700/30 cursor-pointer" onclick={() => filterConfidence(r.confidence)}>
+                <tr class="border-t border-line/20 hover:bg-bg-700/30 cursor-pointer" onclick={() => filterConfidence(r.confidence)}
+                    title="Click to filter dashboard to {r.confidence} tier ideas only.">
                   <td class="py-1">
-                    <span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded
-                      {r.confidence === 'High' ? 'bg-accent-info/20 text-accent-info'
-                       : r.confidence === 'Medium' ? 'bg-accent-warn/20 text-accent-warn'
-                       : 'bg-ink-dim/15 text-ink-muted'}">{r.confidence}</span>
+                    <span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded {r.confidence === 'High' ? 'bg-accent-info/20 text-accent-info' : r.confidence === 'Medium' ? 'bg-accent-warn/20 text-accent-warn' : 'bg-ink-dim/15 text-ink-muted'}">{r.confidence}</span>
                   </td>
                   <td class="py-1 num text-right text-ink">{r.total}</td>
                   <td class="py-1 num text-right text-ink-muted">{r.labelled}</td>
@@ -393,9 +471,9 @@
                     {#if r.win_rate_pct != null}
                       <span class="{toneClass(tone)} font-medium">{r.win_rate_pct.toFixed(1)}%</span>
                       {#if delta != null && Math.abs(delta) >= 0.5}
-                        <span class="text-[9px] ml-1 {delta > 0 ? 'text-accent-bull' : 'text-accent-bear'}">{delta > 0 ? '+' : ''}{delta.toFixed(1)}</span>
+                        <span class="text-[9px] ml-1 {delta > 0 ? 'text-accent-bull' : 'text-accent-bear'}" title="vs cohort baseline {baseline?.toFixed(1)}%">{delta > 0 ? '+' : ''}{delta.toFixed(1)}</span>
                       {/if}
-                      {#if closed < SMALL_N}<span class="text-[9px] text-ink-dim ml-1">n={closed}</span>{/if}
+                      {#if closed < SMALL_N}<span class="text-[9px] text-ink-dim ml-1" title="n < 5 — sample too small to trust.">n={closed}</span>{/if}
                     {:else}<span class="text-ink-dim">—</span>{/if}
                   </td>
                   <td class="py-1 num text-right text-accent-bull/70">{r.avg_mfe != null ? fmtSignedPct(r.avg_mfe) : '—'}</td>
@@ -403,13 +481,11 @@
               {/each}
             </tbody>
           </table>
-        {:else}
-          <div class="text-[11px] text-ink-dim italic text-center py-4">no auto-labelled trades yet</div>
-        {/if}
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no auto-labelled trades yet</div>{/if}
       </div>
 
-      <!-- By symbol -->
-      <div class="card p-3">
+      <!-- ── By symbol ── -->
+      <div class="card p-3" title="Per-underlying breakdown — which index (NIFTY/BANKNIFTY/SENSEX) delivers the best risk-adjusted results?">
         <div class="flex items-baseline gap-2 mb-2">
           <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">By symbol</div>
           <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">which index pays best?</span>
@@ -424,12 +500,12 @@
               <thead>
                 <tr class="text-[9px] uppercase text-ink-dim border-b border-line/30">
                   <th class="text-left py-1 font-medium">Symbol</th>
-                  <th class="text-right py-1 font-medium">Labelled</th>
+                  <th class="text-right py-1 font-medium" title="Labelled ideas">Lbl</th>
                   <th class="text-right py-1 font-medium">W</th>
                   <th class="text-right py-1 font-medium">L</th>
-                  <th class="text-right py-1 font-medium">Win Rate</th>
-                  <th class="text-right py-1 font-medium">Avg MFE</th>
-                  <th class="text-right py-1 font-medium">Avg MAE</th>
+                  <th class="text-right py-1 font-medium">WR</th>
+                  <th class="text-right py-1 font-medium">MFE</th>
+                  <th class="text-right py-1 font-medium" title="Avg Max Adverse Excursion — deeper = more heat before resolving.">MAE</th>
                 </tr>
               </thead>
               <tbody>
@@ -437,7 +513,8 @@
                   {@const closed = r.wins + r.losses}
                   {@const tone = winRateTone(r.win_rate_pct, closed)}
                   {@const delta = (r.win_rate_pct != null && baseline != null && closed >= SMALL_N) ? r.win_rate_pct - baseline : null}
-                  <tr class="border-t border-line/20 hover:bg-bg-700/30 cursor-pointer" onclick={() => filterSymbol(r.symbol)}>
+                  <tr class="border-t border-line/20 hover:bg-bg-700/30 cursor-pointer" onclick={() => filterSymbol(r.symbol)}
+                      title="Click to filter dashboard to {r.symbol} only.">
                     <td class="py-1 font-medium text-ink">{r.symbol}</td>
                     <td class="py-1 num text-right text-ink-muted">{r.labelled}</td>
                     <td class="py-1 num text-right text-accent-bull/80">{r.wins}</td>
@@ -446,7 +523,7 @@
                       {#if r.win_rate_pct != null}
                         <span class="{toneClass(tone)} font-medium">{r.win_rate_pct.toFixed(1)}%</span>
                         {#if delta != null && Math.abs(delta) >= 0.5}
-                          <span class="text-[9px] ml-1 {delta > 0 ? 'text-accent-bull' : 'text-accent-bear'}">{delta > 0 ? '+' : ''}{delta.toFixed(1)}</span>
+                          <span class="text-[9px] ml-1 {delta > 0 ? 'text-accent-bull' : 'text-accent-bear'}" title="vs cohort baseline {baseline?.toFixed(1)}%">{delta > 0 ? '+' : ''}{delta.toFixed(1)}</span>
                         {/if}
                       {:else}<span class="text-ink-dim">—</span>{/if}
                     </td>
@@ -456,17 +533,60 @@
                 {/each}
               </tbody>
             </table>
-          {:else}
-            <div class="text-[11px] text-ink-dim italic text-center py-4">no auto-labelled trades in range</div>
-          {/if}
+          {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no auto-labelled trades in range</div>{/if}
         {/if}
       </div>
 
-      <!-- Direction × Confidence matrix -->
-      <div class="card p-3">
+      <!-- ── By engine version ── -->
+      <div class="card p-3" title="V1 (momentum-confirmation) vs V2 (two-stage anticipation) — which engine performs better on this dataset?">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">By engine</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">V1 vs V2 head-to-head</span>
+        </div>
+        {#if summary.by_engine?.length}
+          <table class="w-full text-[11px]">
+            <thead>
+              <tr class="text-[9px] uppercase text-ink-dim border-b border-line/30">
+                <th class="text-left py-1 font-medium">Engine</th>
+                <th class="text-right py-1 font-medium">Total</th>
+                <th class="text-right py-1 font-medium">Lbl</th>
+                <th class="text-right py-1 font-medium">W</th>
+                <th class="text-right py-1 font-medium">L</th>
+                <th class="text-right py-1 font-medium">WR</th>
+                <th class="text-right py-1 font-medium">MFE</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each summary.by_engine as r}
+                {@const closed = r.wins + r.losses}
+                {@const tone = winRateTone(r.win_rate_pct, closed)}
+                <tr class="border-t border-line/20" title={ENGINE_HELP[r.engine_version] || ''}>
+                  <td class="py-1">
+                    <span class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded {r.engine_version === 'v2' ? 'bg-accent-info/20 text-accent-info' : 'bg-ink-dim/15 text-ink-muted'}">{r.engine_version}</span>
+                  </td>
+                  <td class="py-1 num text-right text-ink">{r.total}</td>
+                  <td class="py-1 num text-right text-ink-muted">{r.labelled}</td>
+                  <td class="py-1 num text-right text-accent-bull/80">{r.wins}</td>
+                  <td class="py-1 num text-right text-accent-bear/80">{r.losses}</td>
+                  <td class="py-1 num text-right">
+                    {#if r.win_rate_pct != null}
+                      <span class="{toneClass(tone)} font-medium">{r.win_rate_pct.toFixed(1)}%</span>
+                      {#if closed < SMALL_N}<span class="text-[9px] text-ink-dim ml-1" title="n < 5">n={closed}</span>{/if}
+                    {:else}<span class="text-ink-dim">—</span>{/if}
+                  </td>
+                  <td class="py-1 num text-right text-accent-bull/70">{r.avg_mfe != null ? fmtSignedPct(r.avg_mfe) : '—'}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no engine data</div>{/if}
+      </div>
+
+      <!-- ── Direction × Confidence ── -->
+      <div class="card p-3" title="Cross-tab of trade-direction × confidence tier. Broken cohorts (e.g. PE × High = 0% WR) point at engine bugs.">
         <div class="flex items-baseline gap-2 mb-2">
           <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Direction × Confidence</div>
-          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">cross-tab · find broken cohorts</span>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">find broken cohorts</span>
         </div>
         {#if summary.by_direction_confidence?.length}
           {@const grid = (() => {
@@ -487,231 +607,349 @@
               {#each tiers as t}
                 {@const cell = grid[d]?.[t]}
                 {#if !cell || cell.labelled === 0}
-                  <div class="rounded border border-line/30 bg-bg-800/40 p-1.5 text-center opacity-60">
+                  <div class="rounded border border-line/30 bg-bg-800/40 p-1.5 text-center opacity-60" title={`${d === 'CE_buy' ? 'CE buy' : 'PE buy'} × ${t}: no labelled trades in this range.`}>
                     <div class="text-ink-dim text-sm">—</div>
                     <div class="text-[8px] text-ink-dim">no labels</div>
                   </div>
                 {:else}
                   {@const closed = cell.wins + cell.losses}
                   {@const tone = winRateTone(cell.win_rate_pct, closed)}
-                  <button
-                    class="rounded border border-line/40 bg-bg-800/60 hover:bg-bg-700/60 p-1.5 text-center cursor-pointer transition-colors"
-                    onclick={() => filterDirConf(d, t)}
-                    title={`${d === 'CE_buy' ? 'CE buy' : 'PE buy'} × ${t}\n${cell.wins}W / ${cell.losses}L (n=${cell.labelled})\nWin rate: ${cell.win_rate_pct ?? '—'}%\nAvg MFE: ${cell.avg_mfe != null ? fmtSignedPct(cell.avg_mfe) : '—'}\n\nClick to filter dashboard.`}
-                  >
-                    <div class="text-base font-semibold {toneClass(tone)}">
-                      {cell.win_rate_pct == null ? '—' : cell.win_rate_pct + '%'}
-                    </div>
-                    <div class="text-[9px] text-ink-dim">n={cell.labelled} · MFE {cell.avg_mfe != null ? fmtSignedPct(cell.avg_mfe) : '—'}</div>
+                  <button class="rounded border border-line/40 bg-bg-800/60 hover:bg-bg-700/60 p-1.5 text-center cursor-pointer transition-colors"
+                          onclick={() => filterDirConf(d, t)}
+                          title={`${d === 'CE_buy' ? 'CE buy' : 'PE buy'} × ${t}\n${cell.wins}W / ${cell.losses}L (n=${cell.labelled})\nWR: ${cell.win_rate_pct ?? '—'}%\nMFE: ${cell.avg_mfe != null ? fmtSignedPct(cell.avg_mfe) : '—'}\n\nClick to filter dashboard to this cohort.`}>
+                    <div class="text-base font-semibold {toneClass(tone)}">{cell.win_rate_pct == null ? '—' : cell.win_rate_pct + '%'}</div>
+                    <div class="text-[9px] text-ink-dim">n={cell.labelled} · {cell.avg_mfe != null ? fmtSignedPct(cell.avg_mfe) : '—'}</div>
                   </button>
                 {/if}
               {/each}
             {/each}
           </div>
-        {:else}
-          <div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>
-        {/if}
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
       </div>
 
-      <!-- Time of day (hour chart) -->
-      <div class="card p-3">
+      <!-- ── Time of day ── -->
+      <div class="card p-3" title="Idea-creation hour (IST) vs WR. Historical pattern: 11-12 best (post-open clarity), 13-14 pin drift, 09:15 & 14:45+ suppressed by engine.">
         <div class="flex items-baseline gap-2 mb-2">
           <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Time of day</div>
-          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">IST hour-by-hour win rate</span>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">IST hour by WR</span>
         </div>
         {#if summary.by_hour?.length}
           {@const bars = (summary.by_hour || []).filter((r) => r.hour >= 9 && r.hour <= 15)}
           {#if bars.length}
-            <div class="flex items-end gap-1 h-32">
+            <div class="flex items-end gap-1 h-24">
               {#each bars as r}
                 {@const closed = r.wins + r.losses}
                 {@const tone = winRateTone(r.win_rate_pct, closed)}
                 {@const h = r.win_rate_pct != null ? Math.max(4, r.win_rate_pct * 0.9) : 2}
-                <div class="flex-1 flex flex-col items-center gap-0.5" title={`Hour ${r.hour}:xx IST · ${r.wins}W/${r.losses}L · n=${r.labelled}`}>
+                <div class="flex-1 flex flex-col items-center gap-0.5" title={`Hour ${r.hour}:xx IST · ${r.wins}W/${r.losses}L · n=${r.labelled}${r.avg_mfe != null ? ` · MFE ${fmtSignedPct(r.avg_mfe)}` : ''}`}>
                   <div class="text-[8px] text-ink-dim">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(0) + '%' : ''}</div>
                   <div class="w-full {toneBg(tone)} rounded-t opacity-80" style="height: {h}%"></div>
                   <div class="text-[9px] text-ink-muted num">{String(r.hour).padStart(2, '0')}</div>
                 </div>
               {/each}
             </div>
-            <div class="text-[9px] text-ink-dim text-center mt-1">hover bars for details</div>
-          {:else}
-            <div class="text-[11px] text-ink-dim italic text-center py-4">no labelled trades in market hours</div>
-          {/if}
-        {:else}
-          <div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>
-        {/if}
+          {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no labelled trades in market hours</div>{/if}
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
+      </div>
+
+      <!-- ── Weekday ── -->
+      <div class="card p-3" title="Weekday breakdown. Tue = NIFTY/BANKNIFTY weekly expiry congestion; Thu = NIFTY expiry; Fri = SENSEX expiry. Watch for gamma-day pin risk.">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Weekday</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">Mon-Fri WR</span>
+        </div>
+        {#if summary.by_weekday?.length}
+          <div class="flex items-end gap-2 h-24">
+            {#each summary.by_weekday as r}
+              {@const closed = r.wins + r.losses}
+              {@const tone = winRateTone(r.win_rate_pct, closed)}
+              {@const h = r.win_rate_pct != null ? Math.max(4, r.win_rate_pct * 0.9) : 2}
+              <div class="flex-1 flex flex-col items-center gap-0.5" title={`${r.weekday} · ${r.wins}W/${r.losses}L · n=${r.labelled}${r.avg_mfe != null ? ` · MFE ${fmtSignedPct(r.avg_mfe)}` : ''}`}>
+                <div class="text-[8px] text-ink-dim">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(0) + '%' : ''}</div>
+                <div class="w-full {toneBg(tone)} rounded-t opacity-80" style="height: {h}%"></div>
+                <div class="text-[9px] text-ink-muted">{r.weekday}</div>
+              </div>
+            {/each}
+          </div>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
+      </div>
+
+      <!-- ── MFE distribution ── -->
+      <div class="card p-3" title="Histogram of Max Favorable Excursion buckets across labelled trades. Heavy on Solid (15-30%) + Strong (30-60%) is healthy. Lots of Duds (<5%) = entry filter is weak.">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Peak return (MFE)</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">how big peaks got</span>
+        </div>
+        {#if summary.mfe_distribution?.length && summary.mfe_distribution.reduce((s, b) => s + b.count, 0) > 0}
+          <div class="space-y-1.5">
+            {#each summary.mfe_distribution as b}
+              <div class="grid grid-cols-[minmax(0,88px)_1fr_auto_auto] gap-2 items-center text-[10px]" title={`${b.label} (${b.range}) — ${b.count} trades, ${b.pct.toFixed(1)}% of cohort`}>
+                <div class="text-ink"><span class="font-semibold">{b.label}</span> <span class="text-ink-dim">{b.range}</span></div>
+                <div class="h-2 rounded bg-bg-700/60 overflow-hidden"><div class="h-full bg-accent-bull rounded" style="width: {b.pct}%"></div></div>
+                <div class="num text-ink-muted w-9 text-right">{b.pct.toFixed(1)}%</div>
+                <div class="num text-ink-dim w-6 text-right">{b.count}</div>
+              </div>
+            {/each}
+          </div>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no labelled trades</div>{/if}
+      </div>
+
+      <!-- ── MAE distribution ── -->
+      <div class="card p-3" title="Histogram of Max Adverse Excursion buckets. Painful/Brutal-heavy = stops too loose or entry timing weak; trail-stop could help.">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Drawdown (MAE)</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">how brutal dips got</span>
+        </div>
+        {#if summary.mae_distribution?.length && summary.mae_distribution.reduce((s, b) => s + b.count, 0) > 0}
+          <div class="space-y-1.5">
+            {#each summary.mae_distribution as b}
+              <div class="grid grid-cols-[minmax(0,88px)_1fr_auto_auto] gap-2 items-center text-[10px]" title={`${b.label} (${b.range}) — ${b.count} trades, ${b.pct.toFixed(1)}% of cohort`}>
+                <div class="text-ink"><span class="font-semibold">{b.label}</span> <span class="text-ink-dim">{b.range}</span></div>
+                <div class="h-2 rounded bg-bg-700/60 overflow-hidden"><div class="h-full bg-accent-bear rounded" style="width: {b.pct}%"></div></div>
+                <div class="num text-ink-muted w-9 text-right">{b.pct.toFixed(1)}%</div>
+                <div class="num text-ink-dim w-6 text-right">{b.count}</div>
+              </div>
+            {/each}
+          </div>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no labelled trades</div>{/if}
+      </div>
+
+      <!-- ── SL cause distribution ── -->
+      <div class="card p-3" title="Why SL-labelled trades stopped out. Categorized by the labeler: noise_stop / thesis_invalidated / follow_through_failed / session_edge / mp_snap.">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">SL cause of death</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">why losses died</span>
+        </div>
+        {#if summary.sl_cause_distribution?.length}
+          {@const total = summary.sl_cause_distribution.reduce((s, r) => s + r.n, 0)}
+          <div class="space-y-1.5">
+            {#each summary.sl_cause_distribution as r}
+              {@const meta = SL_CAUSE_LABEL[r.cause] || { label: r.cause, help: '' }}
+              {@const pct = total ? (r.n / total * 100) : 0}
+              <div class="grid grid-cols-[minmax(0,120px)_1fr_auto] gap-2 items-center text-[10px]"
+                   title={`${meta.label} — ${r.n} SL trades (${pct.toFixed(1)}%).\navg MFE ${fmtSignedPct(r.avg_mfe)} · avg MAE ${r.avg_mae != null ? r.avg_mae.toFixed(1) + '%' : '—'} · avg ${r.avg_bars ?? '—'}m to SL.\n\n${meta.help}`}>
+                <div class="text-ink font-medium">{meta.label}</div>
+                <div class="h-2 rounded bg-bg-700/60 overflow-hidden"><div class="h-full bg-accent-warn rounded" style="width: {pct}%"></div></div>
+                <div class="num text-ink-dim w-8 text-right">{r.n}</div>
+              </div>
+            {/each}
+          </div>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no SL trades in range</div>{/if}
       </div>
     </section>
 
-    <!-- ── TRADE-FLOW EXCURSION (MFE / MAE histograms) ────── -->
-    <section class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-      {#each [
-        { title: 'Peak return (MFE) distribution', badge: 'how big do peaks get?', dist: summary.mfe_distribution || [], barCls: 'bg-accent-bull' },
-        { title: 'Drawdown (MAE) distribution',    badge: 'how brutal were the dips?', dist: summary.mae_distribution || [], barCls: 'bg-accent-bear' },
-      ] as h}
-        <div class="card p-3">
-          <div class="flex items-baseline gap-2 mb-2">
-            <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">{h.title}</div>
-            <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">{h.badge}</span>
-          </div>
-          {#if h.dist.length && h.dist.reduce((s, b) => s + b.count, 0) > 0}
-            <div class="space-y-1.5">
-              {#each h.dist as b}
-                <div class="grid grid-cols-[minmax(0,110px)_1fr_auto_auto] gap-2 items-center text-[10px]" title={`${b.label} (${b.range}) · ${b.count} trade${b.count === 1 ? '' : 's'} (${b.pct.toFixed(1)}% of cohort)`}>
-                  <div class="text-ink"><span class="font-semibold">{b.label}</span> <span class="text-ink-dim">{b.range}</span></div>
-                  <div class="h-2 rounded bg-bg-700/60 overflow-hidden">
-                    <div class="h-full {h.barCls} rounded" style="width: {b.pct}%"></div>
-                  </div>
-                  <div class="num text-ink-muted w-10 text-right">{b.pct.toFixed(1)}%</div>
-                  <div class="num text-ink-dim w-8 text-right">{b.count}</div>
-                </div>
-              {/each}
-            </div>
-          {:else}
-            <div class="text-[11px] text-ink-dim italic text-center py-4">no labelled trades</div>
-          {/if}
+    <!-- ═════ CONTEXTUAL BUCKETS (3 cols) ═════ -->
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <!-- IV regime -->
+      <div class="card p-3" title="Performance grouped by IV regime at emit (high / normal / low ATM IV). Long buys usually favor low-IV cohorts (cheap options).">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">By IV regime</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">volatility bucket</span>
         </div>
-      {/each}
+        {#if summary.by_iv_regime?.length}
+          <table class="w-full text-[11px]">
+            <thead>
+              <tr class="text-[9px] uppercase text-ink-dim border-b border-line/30">
+                <th class="text-left py-1 font-medium">Regime</th>
+                <th class="text-right py-1 font-medium">n</th>
+                <th class="text-right py-1 font-medium">W/L</th>
+                <th class="text-right py-1 font-medium">WR</th>
+                <th class="text-right py-1 font-medium">MFE</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each summary.by_iv_regime as r}
+                {@const closed = r.wins + r.losses}
+                {@const tone = winRateTone(r.win_rate_pct, closed)}
+                <tr class="border-t border-line/20" title={IV_REGIME_HELP[r.iv_regime] || ''}>
+                  <td class="py-1 text-ink capitalize">{r.iv_regime}</td>
+                  <td class="py-1 num text-right text-ink-muted">{r.labelled}</td>
+                  <td class="py-1 num text-right"><span class="text-accent-bull/80">{r.wins}</span><span class="text-ink-dim mx-0.5">/</span><span class="text-accent-bear/80">{r.losses}</span></td>
+                  <td class="py-1 num text-right {toneClass(tone)}">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(1) + '%' : '—'}</td>
+                  <td class="py-1 num text-right text-accent-bull/70">{r.avg_mfe != null ? fmtSignedPct(r.avg_mfe) : '—'}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
+      </div>
+
+      <!-- Max Pain bias -->
+      <div class="card p-3" title="Performance grouped by Max Pain bias at emit. Tailwind = MP on trade side; headwind = MP against; neutral = roughly equidistant.">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">By Max Pain bias</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">pin dynamics</span>
+        </div>
+        {#if summary.by_max_pain_bias?.length}
+          <table class="w-full text-[11px]">
+            <thead>
+              <tr class="text-[9px] uppercase text-ink-dim border-b border-line/30">
+                <th class="text-left py-1 font-medium">Bias</th>
+                <th class="text-right py-1 font-medium">n</th>
+                <th class="text-right py-1 font-medium">W/L</th>
+                <th class="text-right py-1 font-medium">WR</th>
+                <th class="text-right py-1 font-medium">MFE</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each summary.by_max_pain_bias as r}
+                {@const closed = r.wins + r.losses}
+                {@const tone = winRateTone(r.win_rate_pct, closed)}
+                <tr class="border-t border-line/20" title={MP_BIAS_HELP[r.max_pain_bias] || ''}>
+                  <td class="py-1 text-ink capitalize">{r.max_pain_bias}</td>
+                  <td class="py-1 num text-right text-ink-muted">{r.labelled}</td>
+                  <td class="py-1 num text-right"><span class="text-accent-bull/80">{r.wins}</span><span class="text-ink-dim mx-0.5">/</span><span class="text-accent-bear/80">{r.losses}</span></td>
+                  <td class="py-1 num text-right {toneClass(tone)}">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(1) + '%' : '—'}</td>
+                  <td class="py-1 num text-right text-accent-bull/70">{r.avg_mfe != null ? fmtSignedPct(r.avg_mfe) : '—'}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
+      </div>
+
+      <!-- Trail-stop impact (compact horizontal) -->
+      <div class="card p-3" title="Counterfactual: if you'd used a 5m EMA21 trail-stop, how would outcomes have differed?">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">🎯 Trail-stop</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">would trailing help?</span>
+        </div>
+        {#if summary.trail_impact && summary.trail_impact.trail_hit_count != null}
+          {@const t = summary.trail_impact}
+          {@const net = (t.sl_saved_count || 0) - (t.win_cut_short_count || 0)}
+          <div class="grid grid-cols-2 gap-2 text-[11px]">
+            <div class="p-2 rounded bg-bg-800/40" title="Trades that actually hit SL, but where a 5m EMA21 trail would have exited earlier at a better price.">
+              <div class="num text-xl font-semibold text-accent-bull">+{t.sl_saved_count}</div>
+              <div class="text-[9px] text-ink-muted">SL saved</div>
+              <div class="text-[9px] text-accent-bull">avg +{t.sl_avg_recovery_pct ?? '—'}%</div>
+            </div>
+            <div class="p-2 rounded bg-bg-800/40" title="Trades that hit T1/T2 in reality, but trail would have exited before.">
+              <div class="num text-xl font-semibold text-accent-bear">−{t.win_cut_short_count}</div>
+              <div class="text-[9px] text-ink-muted">Cut short</div>
+              <div class="text-[9px] text-ink-dim">wins lost</div>
+            </div>
+          </div>
+          <div class="mt-2 text-[10px] text-ink-muted text-center" title="Net = saved − cut short. Positive = trail is a net win.">
+            Net: <b class="{net > 0 ? 'text-accent-bull' : net < 0 ? 'text-accent-bear' : 'text-ink'}">{net >= 0 ? '+' : ''}{net}</b>
+            · {t.trail_hit_count} triggers · {t.trail_rode_count} stayed loose
+          </div>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no trail-stop data</div>{/if}
+      </div>
     </section>
 
-    <!-- ── TRAIL-STOP IMPACT ──────────────────────────────── -->
-    {#if summary.trail_impact}
-      {@const t = summary.trail_impact}
-      {@const net = (t.sl_saved_count || 0) - (t.win_cut_short_count || 0)}
-      <section class="card p-3">
+    <!-- ═════ BEST / WORST HIGHLIGHT (2 cols) ═════ -->
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div class="card p-3" title="Biggest 3 wins by MFE — how much premium peak your best labelled trades reached.">
         <div class="flex items-baseline gap-2 mb-2">
-          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">🎯 Trail-stop impact</div>
-          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">would trailing have helped?</span>
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">🏆 Best trades</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">top 3 by MFE</span>
         </div>
-        {#if t.trail_hit_count == null}
-          <div class="text-[11px] text-ink-dim italic text-center py-4">no trail-stop simulation data yet</div>
-        {:else}
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div class="rounded border border-line/40 bg-bg-800/40 p-2.5" title="Trades that actually hit SL, but where the 5m EMA21 trail-stop would have exited earlier at a better price.">
-              <div class="text-2xl font-semibold text-accent-bull num">+{t.sl_saved_count}</div>
-              <div class="text-[10px] text-ink-muted mt-0.5">
-                SL trades saved by trailing<br>
-                <span class="text-accent-bull">avg +{t.sl_avg_recovery_pct ?? '—'}% recovery</span>
+        {#if summary.best_trades?.length}
+          <div class="space-y-1.5">
+            {#each summary.best_trades as r}
+              <div class="flex items-center gap-2 p-1.5 rounded bg-bg-800/40 text-[11px]"
+                   title={`Idea #${r.id} — ${r.symbol} ${r.trade_type === 'CE_buy' ? 'CE' : 'PE'} · ${r.confidence || 'no tier'}\nEntered ${fmtIstDate(r.created_at)} @ ₹${r.entry_price} → exited ₹${r.exit_price}\nOutcome: ${r.status.replace('_', ' ')}\nPeak: +${r.mfe}% · ${r.bars ?? '—'}m to outcome`}>
+                <span class="text-[9px] text-ink-dim w-10">#{r.id}</span>
+                <span class="font-medium text-ink w-24 truncate">{r.symbol} <span class="text-[9px] text-ink-muted">{r.trade_type === 'CE_buy' ? 'CE' : 'PE'}</span></span>
+                <span class="text-[9px] uppercase font-medium px-1 rounded {r.confidence === 'High' ? 'bg-accent-info/15 text-accent-info' : r.confidence === 'Medium' ? 'bg-accent-warn/15 text-accent-warn' : 'bg-ink-dim/10 text-ink-muted'}">{r.confidence || '—'}</span>
+                <span class="ml-auto num font-semibold text-accent-bull">+{r.mfe}%</span>
+                <span class="text-[9px] text-ink-dim num w-12 text-right">{r.bars ?? '—'}m</span>
               </div>
-            </div>
-            <div class="rounded border border-line/40 bg-bg-800/40 p-2.5" title="Trades that hit T1 or T2 in reality, but the trail-stop would have triggered earlier.">
-              <div class="text-2xl font-semibold text-accent-bear num">−{t.win_cut_short_count}</div>
-              <div class="text-[10px] text-ink-muted mt-0.5">
-                Winners cut short by trailing<br>
-                <span class="text-ink-dim">would have ridden to T1/T2 without</span>
+            {/each}
+          </div>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no wins in range</div>{/if}
+      </div>
+
+      <div class="card p-3" title="Worst 3 losses by MAE — biggest drawdowns your losing trades endured. Cause tag = why the labeler thinks they died.">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">💥 Worst trades</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">top 3 by MAE</span>
+        </div>
+        {#if summary.worst_trades?.length}
+          <div class="space-y-1.5">
+            {#each summary.worst_trades as r}
+              {@const causeMeta = r.sl_cause ? (SL_CAUSE_LABEL[r.sl_cause] || { label: r.sl_cause, help: '' }) : null}
+              <div class="flex items-center gap-2 p-1.5 rounded bg-bg-800/40 text-[11px]"
+                   title={`Idea #${r.id} — ${r.symbol} ${r.trade_type === 'CE_buy' ? 'CE' : 'PE'} · ${r.confidence || 'no tier'}\nEntered ${fmtIstDate(r.created_at)} @ ₹${r.entry_price} → exited ₹${r.exit_price}\nMAE: ${r.mae}% · ${r.bars ?? '—'}m to SL\n${causeMeta ? '\nCause: ' + causeMeta.label + ' — ' + causeMeta.help : ''}`}>
+                <span class="text-[9px] text-ink-dim w-10">#{r.id}</span>
+                <span class="font-medium text-ink w-24 truncate">{r.symbol} <span class="text-[9px] text-ink-muted">{r.trade_type === 'CE_buy' ? 'CE' : 'PE'}</span></span>
+                <span class="text-[9px] uppercase font-medium px-1 rounded {r.confidence === 'High' ? 'bg-accent-info/15 text-accent-info' : r.confidence === 'Medium' ? 'bg-accent-warn/15 text-accent-warn' : 'bg-ink-dim/10 text-ink-muted'}">{r.confidence || '—'}</span>
+                {#if causeMeta}<span class="text-[9px] text-accent-warn/80">{causeMeta.label}</span>{/if}
+                <span class="ml-auto num font-semibold text-accent-bear">{r.mae}%</span>
+                <span class="text-[9px] text-ink-dim num w-12 text-right">{r.bars ?? '—'}m</span>
               </div>
+            {/each}
+          </div>
+        {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no SL trades in range</div>{/if}
+      </div>
+    </section>
+
+    <!-- ═════ EQUITY CURVE (daily net trades sparkline) ═════ -->
+    {#if summary.equity_curve?.length}
+      <section class="card p-3" title="Cumulative W-L (net trades) per IST day. Not P&L in ₹ — we don't track sizing. Positive slope = winning streak; negative = losing streak.">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Trade-count momentum</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">cumulative W − L per day</span>
+          <span class="ml-auto text-[10px] text-ink-dim">
+            {summary.equity_curve.length} days · peak {eqMax} · trough {eqMin} · latest {summary.equity_curve[summary.equity_curve.length - 1].cumulative_net}
+          </span>
+        </div>
+        <div class="flex items-end gap-0.5 h-16">
+          {#each summary.equity_curve as d}
+            {@const h = eqRange > 0 ? Math.max(2, ((d.cumulative_net - eqMin) / eqRange) * 100) : 2}
+            <div class="flex-1 flex flex-col items-stretch" title={`${d.day} — day: ${d.wins}W / ${d.losses}L (net ${d.net >= 0 ? '+' : ''}${d.net}) · cumulative ${d.cumulative_net >= 0 ? '+' : ''}${d.cumulative_net}`}>
+              <div class="rounded-t {d.cumulative_net >= 0 ? 'bg-accent-bull' : 'bg-accent-bear'} opacity-80" style="height: {h}%; min-height: 2px;"></div>
             </div>
-          </div>
-          <div class="mt-3 text-[11px] text-ink-muted text-center">
-            Net impact:
-            <b class="{net > 0 ? 'text-accent-bull' : net < 0 ? 'text-accent-bear' : 'text-ink'}">{net >= 0 ? '+' : ''}{net} trades better off</b>
-            · {t.trail_hit_count} trail triggers · {t.trail_rode_count} stayed loose all the way
-          </div>
-        {/if}
+          {/each}
+        </div>
       </section>
     {/if}
 
-    <!-- ── NEAR-MISS SPOTLIGHT ────────────────────────────── -->
-    <section class="card p-3">
-      <div class="flex items-baseline gap-2 mb-2">
-        <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">⚡ Near-miss spotlight</div>
-        <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">SL hits that peaked above +30% — the regret cohort</span>
-      </div>
-      {#if summary.near_miss_spotlight?.length}
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+    <!-- ═════ NEAR-MISS SPOTLIGHT ═════ -->
+    {#if summary.near_miss_spotlight?.length}
+      <section class="card p-3" title="Top-6 SL trades that peaked ≥+30% before reversing — the 'almost won' cohort. Trail-stop would have saved most of these.">
+        <div class="flex items-baseline gap-2 mb-2">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">⚡ Near-miss spotlight</div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">SL hits that peaked above +30%</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
           {#each summary.near_miss_spotlight as r}
             {@const side = r.trade_type === 'CE_buy' ? 'CE' : 'PE'}
             {@const trailNote = r.trail_status === 'hit_trail' && r.trail_price
               ? `Trail would have exited @ ₹${r.trail_price.toFixed(1)}`
-              : r.trail_status === 'rode_to_outcome' ? 'Trail rode all the way down'
-              : ''}
-            <div class="rounded border border-accent-warn/30 bg-accent-warn/5 p-2.5"
+              : r.trail_status === 'rode_to_outcome' ? 'Trail rode all the way down' : ''}
+            <div class="rounded border border-accent-warn/30 bg-accent-warn/5 p-2"
                  title={`Idea #${r.id} · ${r.symbol} ${side} · ${r.confidence || 'no tier'}\nEntered ₹${r.entry_price} → peaked ₹${r.mfe_price} (+${r.mfe_pct}%)\n→ collapsed to ₹${r.exit_price} (SL, ${r.mae_pct}% peak drawdown)\nTiming: peaked ${r.bars_to_mfe}m after entry, SL hit ${r.bars_to_outcome}m after entry.\n${trailNote || ''}`}>
               <div class="flex items-baseline justify-between mb-1">
                 <span class="text-[10px] text-ink-dim">#{r.id}</span>
                 <span class="text-[9px] uppercase font-medium text-ink-muted">{r.confidence || '—'}</span>
               </div>
-              <div class="text-[13px] font-semibold text-ink">{r.symbol} <span class="text-[10px] text-ink-muted">{side}</span></div>
+              <div class="text-[12px] font-semibold text-ink">{r.symbol} <span class="text-[10px] text-ink-muted">{side}</span></div>
               <div class="text-[11px] mt-1">
                 <span class="text-accent-bull font-medium">+{r.mfe_pct}%</span>
                 <span class="text-ink-dim mx-1">→</span>
                 <span class="text-accent-bear">{r.mae_pct}% · SL</span>
               </div>
-              <div class="text-[9px] text-ink-muted mt-1">
-                Peaked at <b class="text-ink">{r.bars_to_mfe}m</b> · SL at <b class="text-ink">{r.bars_to_outcome}m</b>
+              <div class="text-[9px] text-ink-muted mt-0.5">
+                Peaked <b class="text-ink">{r.bars_to_mfe}m</b> · SL <b class="text-ink">{r.bars_to_outcome}m</b>
                 {#if trailNote}<br><span class="text-accent-info">{trailNote}</span>{/if}
               </div>
             </div>
           {/each}
         </div>
-      {:else}
-        <div class="text-[11px] text-ink-dim italic text-center py-4">no near-misses in this date range — none of your losing trades peaked above +30%</div>
-      {/if}
-    </section>
-
-    <!-- ── YOUR DECISIONS (collapsible manual-status detail) ─ -->
-    <section class="card p-3">
-      <details>
-        <summary class="cursor-pointer text-[11px] uppercase tracking-wider text-ink-muted font-semibold flex items-center gap-2">
-          <span>▸ Your decisions</span>
-          <span class="text-[9px] text-ink-dim bg-ink-dim/10 px-1.5 py-0.5 rounded normal-case">manual · click to expand</span>
-          <span class="ml-auto text-[10px] text-ink-dim">{summary.total} total · {summary.followed} followed · {summary.dismissed} dismissed</span>
-        </summary>
-        <div class="mt-3 grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
-          <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center">
-            <div class="num text-lg font-semibold text-ink">{summary.total}</div>
-            <div class="text-[9px] uppercase text-ink-muted mt-0.5">Total</div>
-          </div>
-          <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center">
-            <div class="num text-lg font-semibold text-ink">{summary.open}</div>
-            <div class="text-[9px] uppercase text-ink-muted mt-0.5">Open</div>
-          </div>
-          <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center">
-            <div class="num text-lg font-semibold text-ink">{summary.followed}</div>
-            <div class="text-[9px] uppercase text-ink-muted mt-0.5">Followed</div>
-          </div>
-          <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center">
-            <div class="num text-lg font-semibold text-accent-bull">{summary.wins}</div>
-            <div class="text-[9px] uppercase text-ink-muted mt-0.5">Wins (T1/T2)</div>
-          </div>
-          <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center">
-            <div class="num text-lg font-semibold text-accent-bear">{summary.losses}</div>
-            <div class="text-[9px] uppercase text-ink-muted mt-0.5">Losses</div>
-          </div>
-          <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center">
-            <div class="num text-lg font-semibold text-ink-muted">{summary.dismissed}</div>
-            <div class="text-[9px] uppercase text-ink-muted mt-0.5">Dismissed</div>
-          </div>
-          <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center">
-            <div class="num text-lg font-semibold {summary.win_rate_pct != null && summary.win_rate_pct >= 40 ? 'text-accent-bull' : 'text-accent-warn'}">
-              {summary.win_rate_pct != null ? summary.win_rate_pct + '%' : '—'}
-            </div>
-            <div class="text-[9px] uppercase text-ink-muted mt-0.5">Win Rate</div>
-          </div>
-        </div>
-        <div class="mt-3">
-          <div class="text-[9px] uppercase text-ink-muted font-medium mb-1.5">Auto-label outcome breakdown</div>
-          <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
-            <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center"><div class="num text-base font-semibold text-ink">{summary.auto_labelled}</div><div class="text-[9px] uppercase text-ink-muted mt-0.5">Labelled</div></div>
-            <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center"><div class="num text-base font-semibold text-accent-bull">{summary.auto_hit_t1}</div><div class="text-[9px] uppercase text-ink-muted mt-0.5">Hit T1</div></div>
-            <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center"><div class="num text-base font-semibold text-accent-bull">{summary.auto_hit_t2}</div><div class="text-[9px] uppercase text-ink-muted mt-0.5">Hit T2</div></div>
-            <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center"><div class="num text-base font-semibold text-accent-bear">{summary.auto_hit_sl}</div><div class="text-[9px] uppercase text-ink-muted mt-0.5">Hit SL</div></div>
-            <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center"><div class="num text-base font-semibold text-ink-muted">{summary.auto_expired}</div><div class="text-[9px] uppercase text-ink-muted mt-0.5">Expired</div></div>
-            <div class="rounded border border-line/40 bg-bg-800/40 p-2 text-center"><div class="num text-base font-semibold text-ink-muted">{summary.auto_never_triggered}</div><div class="text-[9px] uppercase text-ink-muted mt-0.5">Never Triggered</div></div>
-          </div>
-        </div>
-      </details>
-    </section>
+      </section>
+    {/if}
   {/if}
 
-  <!-- ── IDEAS: grid or list view ────────────────────────── -->
+  <!-- ═════ IDEAS: grid or list view ═════ -->
   {#if ideas.length}
+    <div class="flex items-center gap-2">
+      <div class="text-[10px] uppercase tracking-wider text-ink-muted font-semibold">Ideas</div>
+      <span class="text-[10px] text-ink-dim">{ideas.length} in current filter</span>
+    </div>
     {#if viewMode === 'grid'}
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-        {#each ideas as idea (idea.id)}
-          <IdeaTile {idea} />
-        {/each}
+        {#each ideas as idea (idea.id)}<IdeaTile {idea} />{/each}
       </div>
     {:else}
       <IdeasTable {ideas} />

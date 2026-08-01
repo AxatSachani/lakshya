@@ -129,6 +129,15 @@ export interface ArchiveSummary {
     trail_status: string | null; trail_price: number | null;
   }>;
   calibration_health?: { state: 'monotonic' | 'flat' | 'inverted' | 'unknown'; message: string | null };
+  // ── Extended insights (2026-08-01) ──
+  sl_cause_distribution?: Array<{ cause: string; n: number; avg_mfe: number | null; avg_mae: number | null; avg_bars: number | null }>;
+  by_engine?: Array<{ engine_version: 'v1' | 'v2' | string; total: number; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null; avg_mae: number | null }>;
+  by_weekday?: Array<{ iso_dow: number; weekday: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
+  by_iv_regime?: Array<{ iv_regime: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
+  by_max_pain_bias?: Array<{ max_pain_bias: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
+  best_trades?: Array<{ id: number; symbol: string; trade_type: 'CE_buy' | 'PE_buy'; confidence: string | null; status: string; mfe: number | null; entry_price: number | null; exit_price: number | null; bars: number | null; created_at: string }>;
+  worst_trades?: Array<{ id: number; symbol: string; trade_type: 'CE_buy' | 'PE_buy'; confidence: string | null; status: string; mae: number | null; sl_cause: string | null; entry_price: number | null; exit_price: number | null; bars: number | null; created_at: string }>;
+  equity_curve?: Array<{ day: string; wins: number; losses: number; labelled: number; net: number; cumulative_net: number }>;
 }
 
 export interface SlCauseRow {

@@ -599,6 +599,187 @@ export function buildArchiveRouter() {
         trail_price: row.trail_price != null ? +(+row.trail_price).toFixed(2) : null,
       }));
 
+      // SL cause distribution — WHY did stopped-out trades stop out?
+      // Buckets from auto_label_sl_cause: noise_stop, thesis_invalidated_pre_sl,
+      // session_edge, mp_snap, follow_through_failed, unknown.
+      const slCauseQ = await pool.query(`
+        SELECT
+          COALESCE(auto_label_sl_cause, 'unknown') AS cause,
+          COUNT(*)::int                                                   AS n,
+          AVG(auto_label_max_favor_pct)  FILTER (WHERE auto_label_max_favor_pct  IS NOT NULL) AS avg_mfe,
+          AVG(auto_label_max_adverse_pct) FILTER (WHERE auto_label_max_adverse_pct IS NOT NULL) AS avg_mae,
+          AVG(auto_label_bars_to_outcome) FILTER (WHERE auto_label_bars_to_outcome IS NOT NULL) AS avg_bars
+        FROM ideas ${where} ${where ? 'AND' : 'WHERE'} auto_label_status = 'hit_sl'
+        GROUP BY 1
+        ORDER BY n DESC
+      `, params);
+      s.sl_cause_distribution = slCauseQ.rows.map((r) => ({
+        cause: r.cause,
+        n: r.n,
+        avg_mfe:  r.avg_mfe  != null ? +(+r.avg_mfe).toFixed(1)  : null,
+        avg_mae:  r.avg_mae  != null ? +(+r.avg_mae).toFixed(1)  : null,
+        avg_bars: r.avg_bars != null ? Math.round(+r.avg_bars)   : null,
+      }));
+
+      // Engine version comparison — V1 momentum vs V2 anticipation
+      const engineQ = await pool.query(`
+        SELECT
+          COALESCE(engine_version, 'v1')::text                                                        AS engine_version,
+          COUNT(*)::int                                                                               AS total,
+          COUNT(*) FILTER (WHERE auto_label_run_at IS NOT NULL)::int                                  AS labelled,
+          COUNT(*) FILTER (WHERE auto_label_status IN ('hit_t1','hit_t2'))::int                       AS wins,
+          COUNT(*) FILTER (WHERE auto_label_status = 'hit_sl')::int                                   AS losses,
+          AVG(auto_label_max_favor_pct) FILTER (WHERE auto_label_max_favor_pct IS NOT NULL)           AS avg_mfe,
+          AVG(auto_label_max_adverse_pct) FILTER (WHERE auto_label_max_adverse_pct IS NOT NULL)       AS avg_mae
+        FROM ideas ${where}
+        GROUP BY 1
+        ORDER BY 1
+      `, params);
+      s.by_engine = engineQ.rows.map((row) => {
+        const closed = row.wins + row.losses;
+        return {
+          engine_version: row.engine_version,
+          total: row.total, labelled: row.labelled,
+          wins: row.wins, losses: row.losses,
+          win_rate_pct: closed ? +((row.wins / closed) * 100).toFixed(1) : null,
+          avg_mfe: row.avg_mfe != null ? +(+row.avg_mfe).toFixed(1) : null,
+          avg_mae: row.avg_mae != null ? +(+row.avg_mae).toFixed(1) : null,
+        };
+      });
+
+      // Weekday performance — Mon..Fri (expiry day effects matter for options)
+      const weekdayQ = await pool.query(`
+        SELECT
+          EXTRACT(ISODOW FROM (created_at AT TIME ZONE 'Asia/Kolkata'))::int      AS iso_dow,
+          COUNT(*) FILTER (WHERE auto_label_run_at IS NOT NULL)::int              AS labelled,
+          COUNT(*) FILTER (WHERE auto_label_status IN ('hit_t1','hit_t2'))::int   AS wins,
+          COUNT(*) FILTER (WHERE auto_label_status = 'hit_sl')::int               AS losses,
+          AVG(auto_label_max_favor_pct) FILTER (WHERE auto_label_max_favor_pct IS NOT NULL) AS avg_mfe
+        FROM ideas ${where}
+        GROUP BY 1
+        ORDER BY 1
+      `, params);
+      const DOW_LABEL = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 7: 'Sun' };
+      s.by_weekday = weekdayQ.rows
+        .filter((r) => r.iso_dow >= 1 && r.iso_dow <= 5)
+        .map((row) => {
+          const closed = row.wins + row.losses;
+          return {
+            iso_dow: row.iso_dow,
+            weekday: DOW_LABEL[row.iso_dow],
+            labelled: row.labelled, wins: row.wins, losses: row.losses,
+            win_rate_pct: closed ? +((row.wins / closed) * 100).toFixed(1) : null,
+            avg_mfe: row.avg_mfe != null ? +(+row.avg_mfe).toFixed(1) : null,
+          };
+        });
+
+      // IV regime performance — high vs normal vs low IV at entry
+      const ivQ = await pool.query(`
+        SELECT
+          COALESCE(iv_regime, 'unknown')                                          AS iv_regime,
+          COUNT(*) FILTER (WHERE auto_label_run_at IS NOT NULL)::int              AS labelled,
+          COUNT(*) FILTER (WHERE auto_label_status IN ('hit_t1','hit_t2'))::int   AS wins,
+          COUNT(*) FILTER (WHERE auto_label_status = 'hit_sl')::int               AS losses,
+          AVG(auto_label_max_favor_pct) FILTER (WHERE auto_label_max_favor_pct IS NOT NULL) AS avg_mfe
+        FROM ideas ${where}
+        GROUP BY 1
+      `, params);
+      const IV_ORDER = { high: 1, normal: 2, low: 3, unknown: 4 };
+      s.by_iv_regime = ivQ.rows
+        .map((row) => {
+          const closed = row.wins + row.losses;
+          return {
+            iv_regime: row.iv_regime,
+            labelled: row.labelled, wins: row.wins, losses: row.losses,
+            win_rate_pct: closed ? +((row.wins / closed) * 100).toFixed(1) : null,
+            avg_mfe: row.avg_mfe != null ? +(+row.avg_mfe).toFixed(1) : null,
+          };
+        })
+        .sort((a, b) => (IV_ORDER[a.iv_regime] || 99) - (IV_ORDER[b.iv_regime] || 99));
+
+      // Max Pain bias performance — tailwind/headwind/neutral at emit
+      const mpQ = await pool.query(`
+        SELECT
+          COALESCE(max_pain_bias, 'unknown')                                      AS max_pain_bias,
+          COUNT(*) FILTER (WHERE auto_label_run_at IS NOT NULL)::int              AS labelled,
+          COUNT(*) FILTER (WHERE auto_label_status IN ('hit_t1','hit_t2'))::int   AS wins,
+          COUNT(*) FILTER (WHERE auto_label_status = 'hit_sl')::int               AS losses,
+          AVG(auto_label_max_favor_pct) FILTER (WHERE auto_label_max_favor_pct IS NOT NULL) AS avg_mfe
+        FROM ideas ${where}
+        GROUP BY 1
+      `, params);
+      const MP_ORDER = { tailwind: 1, neutral: 2, headwind: 3, unknown: 4 };
+      s.by_max_pain_bias = mpQ.rows
+        .map((row) => {
+          const closed = row.wins + row.losses;
+          return {
+            max_pain_bias: row.max_pain_bias,
+            labelled: row.labelled, wins: row.wins, losses: row.losses,
+            win_rate_pct: closed ? +((row.wins / closed) * 100).toFixed(1) : null,
+            avg_mfe: row.avg_mfe != null ? +(+row.avg_mfe).toFixed(1) : null,
+          };
+        })
+        .sort((a, b) => (MP_ORDER[a.max_pain_bias] || 99) - (MP_ORDER[b.max_pain_bias] || 99));
+
+      // Best / Worst trades — top-3 MFE (best) and worst-3 MAE (biggest drawdown loss)
+      const bestQ = await pool.query(`
+        SELECT id, regexp_replace(symbol, '^(NSE|BSE):', '') AS symbol, trade_type, confidence,
+               auto_label_status, auto_label_max_favor_pct AS mfe,
+               auto_label_entry_price AS entry_price, auto_label_exit_price AS exit_price,
+               auto_label_bars_to_outcome AS bars, created_at
+        FROM ideas ${where} ${where ? 'AND' : 'WHERE'} auto_label_status IN ('hit_t1','hit_t2')
+          AND auto_label_max_favor_pct IS NOT NULL
+        ORDER BY auto_label_max_favor_pct DESC
+        LIMIT 3
+      `, params);
+      s.best_trades = bestQ.rows.map((r) => ({
+        id: r.id, symbol: r.symbol, trade_type: r.trade_type, confidence: r.confidence,
+        status: r.auto_label_status, mfe: r.mfe != null ? +(+r.mfe).toFixed(1) : null,
+        entry_price: r.entry_price != null ? +(+r.entry_price).toFixed(2) : null,
+        exit_price:  r.exit_price  != null ? +(+r.exit_price).toFixed(2)  : null,
+        bars: r.bars, created_at: r.created_at,
+      }));
+      const worstQ = await pool.query(`
+        SELECT id, regexp_replace(symbol, '^(NSE|BSE):', '') AS symbol, trade_type, confidence,
+               auto_label_status, auto_label_max_adverse_pct AS mae, auto_label_sl_cause AS sl_cause,
+               auto_label_entry_price AS entry_price, auto_label_exit_price AS exit_price,
+               auto_label_bars_to_outcome AS bars, created_at
+        FROM ideas ${where} ${where ? 'AND' : 'WHERE'} auto_label_status = 'hit_sl'
+          AND auto_label_max_adverse_pct IS NOT NULL
+        ORDER BY auto_label_max_adverse_pct ASC
+        LIMIT 3
+      `, params);
+      s.worst_trades = worstQ.rows.map((r) => ({
+        id: r.id, symbol: r.symbol, trade_type: r.trade_type, confidence: r.confidence,
+        status: r.auto_label_status, mae: r.mae != null ? +(+r.mae).toFixed(1) : null,
+        sl_cause: r.sl_cause,
+        entry_price: r.entry_price != null ? +(+r.entry_price).toFixed(2) : null,
+        exit_price:  r.exit_price  != null ? +(+r.exit_price).toFixed(2)  : null,
+        bars: r.bars, created_at: r.created_at,
+      }));
+
+      // Daily equity curve — cumulative auto-label wins vs losses count per IST day.
+      // (Not P&L in rupees — we don't track sizing; this is trade-count momentum.)
+      const eqQ = await pool.query(`
+        SELECT
+          (created_at AT TIME ZONE 'Asia/Kolkata')::date::text                     AS day,
+          COUNT(*) FILTER (WHERE auto_label_status IN ('hit_t1','hit_t2'))::int    AS wins,
+          COUNT(*) FILTER (WHERE auto_label_status = 'hit_sl')::int                AS losses,
+          COUNT(*) FILTER (WHERE auto_label_run_at IS NOT NULL)::int               AS labelled
+        FROM ideas ${where}
+        GROUP BY 1
+        ORDER BY 1
+      `, params);
+      let cum = 0;
+      s.equity_curve = eqQ.rows.map((r) => {
+        cum += (r.wins - r.losses);
+        return {
+          day: r.day, wins: r.wins, losses: r.losses, labelled: r.labelled,
+          net: r.wins - r.losses,
+          cumulative_net: cum,
+        };
+      });
+
       // Calibration health — is the confidence tier ordering monotonic?
       const wrByTier = {};
       for (const c of s.by_confidence) wrByTier[c.confidence] = c.win_rate_pct;
