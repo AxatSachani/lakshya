@@ -120,8 +120,7 @@
     <div class="hc-plot">
       <!-- Horizontal gridlines -->
       {#each grid as g}
-        <div class="hc-gridline" class:zero={mode === 'cumulative' && g === 0}
-             style="top: {yPct(g)}%;"></div>
+        <div class="hc-gridline" style="top: {yPct(g)}%;"></div>
       {/each}
 
       <!-- Optional baseline (e.g. 50% WR marker) with end-cap label chip -->

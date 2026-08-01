@@ -672,8 +672,6 @@ Small samples (n<5) are shown greyed — insufficient signal.`} />
             <HistoryChart
               mode="bar-pct"
               height={160}
-              baseline={50}
-              baselineLabel="50% win-rate baseline"
               data={bars.map((r) => {
                 const closed = r.wins + r.losses;
                 const tone = winRateTone(r.win_rate_pct, closed);
@@ -728,8 +726,6 @@ Expiry days carry gamma-pin risk — engine emits more but WR often dips because
           <HistoryChart
             mode="bar-pct"
             height={160}
-            baseline={50}
-            baselineLabel="50% win-rate baseline"
             data={summary.by_weekday.map((r) => {
               const closed = r.wins + r.losses;
               const tone = winRateTone(r.win_rate_pct, closed);
@@ -1010,8 +1006,6 @@ Use it to spot rough patches ("4 red days in a row → pull risk") or momentum (
         <HistoryChart
           mode="cumulative"
           height={140}
-          baseline={0}
-          baselineLabel="Break-even (cumulative W = cumulative L)"
           data={curve.map((d) => {
             const v = d.cumulative_net;
             const dayLabel = d.day.slice(5);   // MM-DD
