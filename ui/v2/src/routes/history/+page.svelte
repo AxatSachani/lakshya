@@ -15,6 +15,7 @@
   import IdeaTile from '$lib/components/IdeaTile.svelte';
   import IdeasTable from '$lib/components/history/IdeasTable.svelte';
   import HelpTip from '$lib/components/HelpTip.svelte';
+  import HistoryChart from '$lib/components/history/HistoryChart.svelte';
 
   const PRESETS: Array<{ label: string; days: number }> = [
     { label: '7d', days: 7 }, { label: '30d', days: 30 }, { label: '90d', days: 90 },
@@ -668,27 +669,33 @@ Small samples (n<5) are shown greyed — insufficient signal.`} />
         {#if summary.by_hour?.length}
           {@const bars = (summary.by_hour || []).filter((r) => r.hour >= 9 && r.hour <= 15)}
           {#if bars.length}
-            <!-- 50% WR baseline dashed line rendered behind the bars -->
-            <div class="relative h-28">
-              <div class="absolute inset-x-0 border-t border-dashed border-ink-dim/30"
-                   style="top: {100 - 50 * 0.9}%"
-                   title="50% win-rate baseline"></div>
-              <div class="absolute inset-0 flex items-end gap-1 pt-1">
-                {#each bars as r}
-                  {@const closed = r.wins + r.losses}
-                  {@const tone = winRateTone(r.win_rate_pct, closed)}
-                  {@const h = r.win_rate_pct != null ? Math.max(4, r.win_rate_pct * 0.9) : 2}
-                  {@const dim = closed < SMALL_N}
-                  <div class="flex-1 flex flex-col items-center gap-0.5 cursor-help"
-                       title={`Hour ${String(r.hour).padStart(2,'0')}:xx IST · ${r.wins}W / ${r.losses}L · n=${r.labelled}${r.avg_mfe != null ? '\navg MFE ' + fmtSignedPct(r.avg_mfe) : ''}${dim ? '\n(sample too small — n < 5)' : ''}`}>
-                    <div class="text-[9px] {toneClass(tone)} font-semibold leading-none">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(0) + '%' : ''}</div>
-                    <div class="w-full {toneBg(tone)} rounded-t transition-opacity {dim ? 'opacity-30' : 'opacity-85 hover:opacity-100'}" style="height: {h}%"></div>
-                    <div class="text-[9px] text-ink-muted num leading-none">{String(r.hour).padStart(2, '0')}</div>
-                    <div class="text-[8px] text-ink-dim num leading-none">n{r.labelled}</div>
-                  </div>
-                {/each}
-              </div>
-            </div>
+            <HistoryChart
+              mode="bar-pct"
+              height={160}
+              baseline={50}
+              baselineLabel="50% win-rate baseline"
+              data={bars.map((r) => {
+                const closed = r.wins + r.losses;
+                const tone = winRateTone(r.win_rate_pct, closed);
+                const dim = closed < SMALL_N;
+                return {
+                  label: String(r.hour).padStart(2, '0'),
+                  value: r.win_rate_pct,
+                  tone,
+                  dim,
+                  tooltipTitle: `Hour ${String(r.hour).padStart(2, '0')}:00–${String(r.hour).padStart(2, '0')}:59 IST`,
+                  tooltip: [
+                    { k: 'Win rate', v: r.win_rate_pct != null ? r.win_rate_pct.toFixed(1) + '%' : '—',
+                      tone: tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : 'muted' },
+                    { k: 'Wins',     v: String(r.wins),   tone: 'good' },
+                    { k: 'Losses',   v: String(r.losses), tone: 'bad' },
+                    { k: 'Labelled', v: String(r.labelled) },
+                    { k: 'Avg MFE',  v: r.avg_mfe != null ? fmtSignedPct(r.avg_mfe) : '—', tone: 'good' },
+                    ...(dim ? [{ k: '⚠', v: 'sample n < 5', tone: 'muted' as const }] : []),
+                  ],
+                };
+              })}
+            />
           {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no labelled trades in market hours</div>{/if}
         {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
       </div>
@@ -717,33 +724,39 @@ Expiry days carry gamma-pin risk — engine emits more but WR often dips because
           {/if}
         </div>
         {#if summary.by_weekday?.length}
-          {@const EXPIRY_DAY: Record<string, string> = { Tue: 'NIFTY/BN wk', Thu: 'NIFTY mo', Fri: 'SENSEX wk' }}
-          <div class="relative h-28">
-            <div class="absolute inset-x-0 border-t border-dashed border-ink-dim/30"
-                 style="top: {100 - 50 * 0.9}%"
-                 title="50% win-rate baseline"></div>
-            <div class="absolute inset-0 flex items-end gap-2 pt-1">
-              {#each summary.by_weekday as r}
-                {@const closed = r.wins + r.losses}
-                {@const tone = winRateTone(r.win_rate_pct, closed)}
-                {@const h = r.win_rate_pct != null ? Math.max(4, r.win_rate_pct * 0.9) : 2}
-                {@const dim = closed < SMALL_N}
-                {@const expiry = EXPIRY_DAY[r.weekday]}
-                <div class="flex-1 flex flex-col items-center gap-0.5 cursor-help"
-                     title={`${r.weekday} · ${r.wins}W / ${r.losses}L · n=${r.labelled}${r.avg_mfe != null ? '\navg MFE ' + fmtSignedPct(r.avg_mfe) : ''}${expiry ? '\nExpiry: ' + expiry : ''}${dim ? '\n(sample too small — n < 5)' : ''}`}>
-                  <div class="text-[9px] {toneClass(tone)} font-semibold leading-none">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(0) + '%' : ''}</div>
-                  <div class="w-full {toneBg(tone)} rounded-t transition-opacity {dim ? 'opacity-30' : 'opacity-85 hover:opacity-100'}" style="height: {h}%"></div>
-                  <div class="text-[10px] text-ink-muted leading-none">{r.weekday}</div>
-                  {#if expiry}
-                    <div class="text-[8px] text-accent-info bg-accent-info/10 px-1 rounded leading-tight" title={`Expiry day: ${expiry}`}>e</div>
-                  {:else}
-                    <div class="text-[8px] text-ink-dim leading-none">·</div>
-                  {/if}
-                  <div class="text-[8px] text-ink-dim num leading-none">n{r.labelled}</div>
-                </div>
-              {/each}
-            </div>
-          </div>
+          {@const EXPIRY_DAY: Record<string, string> = { Tue: 'NIFTY / BANKNIFTY weekly', Thu: 'NIFTY monthly', Fri: 'SENSEX weekly' }}
+          <HistoryChart
+            mode="bar-pct"
+            height={160}
+            baseline={50}
+            baselineLabel="50% win-rate baseline"
+            data={summary.by_weekday.map((r) => {
+              const closed = r.wins + r.losses;
+              const tone = winRateTone(r.win_rate_pct, closed);
+              const dim = closed < SMALL_N;
+              const expiry = EXPIRY_DAY[r.weekday];
+              return {
+                label: r.weekday,
+                value: r.win_rate_pct,
+                tone,
+                dim,
+                subLabel: expiry
+                  ? { text: 'expiry', kind: 'expiry' as const, help: `Expiry day: ${expiry}` }
+                  : undefined,
+                tooltipTitle: `${r.weekday} — Indian market`,
+                tooltip: [
+                  { k: 'Win rate', v: r.win_rate_pct != null ? r.win_rate_pct.toFixed(1) + '%' : '—',
+                    tone: tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : 'muted' },
+                  { k: 'Wins',     v: String(r.wins),   tone: 'good' },
+                  { k: 'Losses',   v: String(r.losses), tone: 'bad' },
+                  { k: 'Labelled', v: String(r.labelled) },
+                  { k: 'Avg MFE',  v: r.avg_mfe != null ? fmtSignedPct(r.avg_mfe) : '—', tone: 'good' },
+                  ...(expiry ? [{ k: 'Expiry', v: expiry, tone: 'info' as const }] : []),
+                  ...(dim ? [{ k: '⚠', v: 'sample n < 5', tone: 'muted' as const }] : []),
+                ],
+              };
+            })}
+          />
         {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
       </div>
 
@@ -994,36 +1007,27 @@ Use it to spot rough patches ("4 red days in a row → pull risk") or momentum (
             </span>
           </span>
         </div>
-        <!-- Chart body: zero baseline in the middle-ish, bars stretch up (bull)
-             or down (bear) from that line. -->
-        <div class="relative h-20">
-          <!-- Zero line -->
-          <div class="absolute inset-x-0 border-t border-ink-dim/50"
-               style="top: {zeroTop}%"
-               title="Zero line (breakeven — cumulative wins equal cumulative losses)"></div>
-          <div class="absolute inset-0 flex items-stretch gap-0.5">
-            {#each curve as d}
-              {@const v = d.cumulative_net}
-              {@const barPct = eqRange > 0 ? (Math.abs(v) / eqRange) * 100 : 0}
-              {@const barH = Math.max(1, barPct)}
-              <div class="flex-1 relative cursor-help"
-                   title={`${d.day}\nday: ${d.wins}W / ${d.losses}L (net ${d.net >= 0 ? '+' : ''}${d.net})\ncumulative: ${v >= 0 ? '+' : ''}${v}`}>
-                {#if v >= 0}
-                  <div class="absolute inset-x-0 {v > 0 ? 'bg-accent-bull hover:opacity-100 opacity-80' : 'bg-ink-dim/30'} rounded-t"
-                       style="top: {zeroTop - barH}%; height: {barH}%;"></div>
-                {:else}
-                  <div class="absolute inset-x-0 bg-accent-bear hover:opacity-100 opacity-80 rounded-b"
-                       style="top: {zeroTop}%; height: {barH}%;"></div>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        </div>
-        <!-- Date range strip -->
-        <div class="flex justify-between mt-1 text-[9px] text-ink-dim num">
-          <span title="First day in range">{firstDay}</span>
-          <span title="Last day in range">{lastDay}</span>
-        </div>
+        <HistoryChart
+          mode="cumulative"
+          height={140}
+          baseline={0}
+          baselineLabel="Break-even (cumulative W = cumulative L)"
+          data={curve.map((d) => {
+            const v = d.cumulative_net;
+            const dayLabel = d.day.slice(5);   // MM-DD
+            return {
+              label: dayLabel,
+              value: v,
+              tooltipTitle: new Date(d.day).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }),
+              tooltip: [
+                { k: 'Day W/L',   v: `${d.wins}W / ${d.losses}L` },
+                { k: 'Day net',   v: (d.net >= 0 ? '+' : '') + d.net, tone: d.net > 0 ? 'good' : d.net < 0 ? 'bad' : 'muted' },
+                { k: 'Cumulative', v: (v >= 0 ? '+' : '') + v, tone: v >= 0 ? 'good' : 'bad' },
+                { k: 'Labelled',   v: String(d.labelled) },
+              ],
+            };
+          })}
+        />
       </section>
     {/if}
 
