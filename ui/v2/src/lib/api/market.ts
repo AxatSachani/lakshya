@@ -92,6 +92,33 @@ function archiveQueryString(q: ArchiveQuery): string {
   return parts.join('&');
 }
 
+export interface TradeHighlight {
+  id: number;
+  symbol: string;                              // e.g. "NIFTY" (prefix stripped)
+  trade_type: 'CE_buy' | 'PE_buy';
+  confidence: string | null;                   // High / Medium / Low
+  status: 'hit_t1' | 'hit_t2' | 'hit_sl' | string;
+  created_at: string;                          // ISO UTC
+  bars: number | null;                         // minutes entry → outcome
+  bars_to_mfe: number | null;                  // minutes entry → peak
+  bars_to_mae: number | null;                  // minutes entry → trough
+  entry_price: number | null;                  // auto-labeler entry (option ₹)
+  exit_price: number | null;                   // auto-labeler exit (option ₹)
+  mfe: number | null;                          // peak return %
+  mae: number | null;                          // deepest drawdown %
+  mfe_price: number | null;                    // peak option price
+  mae_price: number | null;                    // trough option price
+  sl_cause: string | null;                     // noise_stop / thesis_invalidated_pre_sl / …
+  premium: {
+    entry: number | null;
+    stop: number | null;
+    target_1: number | null;
+    target_2: number | null;
+    pct_t1: number | null;                     // +% return at T1
+    pct_t2: number | null;                     // +% return at T2
+  };
+}
+
 export interface ArchiveSummary {
   total: number;
   followed: number; dismissed: number; open: number;
@@ -135,8 +162,8 @@ export interface ArchiveSummary {
   by_weekday?: Array<{ iso_dow: number; weekday: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
   by_iv_regime?: Array<{ iv_regime: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
   by_max_pain_bias?: Array<{ max_pain_bias: string; labelled: number; wins: number; losses: number; win_rate_pct: number | null; avg_mfe: number | null }>;
-  best_trades?: Array<{ id: number; symbol: string; trade_type: 'CE_buy' | 'PE_buy'; confidence: string | null; status: string; mfe: number | null; entry_price: number | null; exit_price: number | null; bars: number | null; created_at: string }>;
-  worst_trades?: Array<{ id: number; symbol: string; trade_type: 'CE_buy' | 'PE_buy'; confidence: string | null; status: string; mae: number | null; sl_cause: string | null; entry_price: number | null; exit_price: number | null; bars: number | null; created_at: string }>;
+  best_trades?: Array<TradeHighlight>;
+  worst_trades?: Array<TradeHighlight>;
   equity_curve?: Array<{ day: string; wins: number; losses: number; labelled: number; net: number; cumulative_net: number }>;
 }
 

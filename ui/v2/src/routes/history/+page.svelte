@@ -920,45 +920,165 @@ Expiry days carry gamma-pin risk — engine emits more but WR often dips because
     </section>
 
     <!-- ═════ BEST / WORST HIGHLIGHT (2 cols) ═════ -->
+    {@const fmtIstDay = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })}
+    {@const fmtIstMin = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' })}
+    {@const confChip = (c: string | null) => c === 'High' ? 'bg-accent-info/15 text-accent-info' : c === 'Medium' ? 'bg-accent-warn/15 text-accent-warn' : 'bg-ink-dim/10 text-ink-muted'}
     <section class="grid grid-cols-1 md:grid-cols-2 gap-3">
-      <div class="card p-3" title="Biggest 3 wins by MFE — how much premium peak your best labelled trades reached.">
+      <!-- ── 🏆 BEST TRADES ── -->
+      <div class="card p-3" title="Biggest 3 wins by MFE. Cards show entry, which target was hit (T1 or T2), and the OTHER target faded so you can see what the trade would have paid if held longer.">
         <div class="flex items-baseline gap-2 mb-2">
           <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">🏆 Best trades</div>
-          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">top 3 by MFE</span>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">top 3 by peak return</span>
         </div>
         {#if summary.best_trades?.length}
-          <div class="space-y-1.5">
+          <div class="space-y-2">
             {#each summary.best_trades as r}
-              <div class="flex items-center gap-2 p-1.5 rounded bg-bg-800/40 text-[11px]"
-                   title={`Idea #${r.id} — ${r.symbol} ${r.trade_type === 'CE_buy' ? 'CE' : 'PE'} · ${r.confidence || 'no tier'}\nEntered ${fmtIstDate(r.created_at)} @ ₹${r.entry_price} → exited ₹${r.exit_price}\nOutcome: ${r.status.replace('_', ' ')}\nPeak: +${r.mfe}% · ${r.bars ?? '—'}m to outcome`}>
-                <span class="text-[9px] text-ink-dim w-10">#{r.id}</span>
-                <span class="font-medium text-ink w-24 truncate">{r.symbol} <span class="text-[9px] text-ink-muted">{r.trade_type === 'CE_buy' ? 'CE' : 'PE'}</span></span>
-                <span class="text-[9px] uppercase font-medium px-1 rounded {r.confidence === 'High' ? 'bg-accent-info/15 text-accent-info' : r.confidence === 'Medium' ? 'bg-accent-warn/15 text-accent-warn' : 'bg-ink-dim/10 text-ink-muted'}">{r.confidence || '—'}</span>
-                <span class="ml-auto num font-semibold text-accent-bull">+{r.mfe}%</span>
-                <span class="text-[9px] text-ink-dim num w-12 text-right">{r.bars ?? '—'}m</span>
+              {@const side = r.trade_type === 'CE_buy' ? 'CE' : 'PE'}
+              {@const hitT2 = r.status === 'hit_t2'}
+              <div class="rounded border border-accent-bull/25 bg-accent-bull/[0.04] px-2.5 py-2 text-[11px]">
+                <!-- Row 1: id · symbol · date -->
+                <div class="flex items-center gap-2 mb-1.5">
+                  <span class="text-[9px] text-ink-dim">#{r.id}</span>
+                  <span class="font-semibold text-ink">{r.symbol}</span>
+                  <span class="text-[10px] font-medium px-1.5 py-0.5 rounded {r.trade_type === 'CE_buy' ? 'bg-accent-bull/15 text-accent-bull' : 'bg-accent-bear/15 text-accent-bear'}">{side}</span>
+                  <span class="text-[10px] font-medium px-1.5 py-0.5 rounded {confChip(r.confidence)}">{r.confidence || '—'}</span>
+                  <span class="ml-auto text-[10px] text-ink-dim num" title={`Idea created ${new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`}>
+                    {fmtIstDay(r.created_at)} · {fmtIstMin(r.created_at)}
+                  </span>
+                </div>
+                <!-- Row 2: entry → hit target · peak · time -->
+                <div class="grid grid-cols-4 gap-x-2 gap-y-1 text-[10px]">
+                  <div>
+                    <div class="text-[9px] uppercase text-ink-dim">Entry</div>
+                    <div class="num text-ink font-medium">₹{r.entry_price ?? '—'}</div>
+                  </div>
+                  <div>
+                    <div class="text-[9px] uppercase text-ink-dim" title="Which target was actually hit — resolved by the auto-labeler.">Hit {hitT2 ? 'T2' : 'T1'}</div>
+                    <div class="num text-accent-bull font-semibold">
+                      ₹{hitT2 ? (r.premium.target_2 ?? r.exit_price) : (r.premium.target_1 ?? r.exit_price)}
+                      <span class="text-[9px] font-normal ml-0.5">+{hitT2 ? r.premium.pct_t2 : r.premium.pct_t1}%</span>
+                    </div>
+                  </div>
+                  <div title={hitT2 ? 'Both targets were hit — this shows T1 as a reference.' : 'Trade stopped booking at T1. If held to T2 the payout would have been this (would-have-been).'}>
+                    <div class="text-[9px] uppercase text-ink-dim">{hitT2 ? 'T1' : 'T2 (miss)'}</div>
+                    <div class="num text-accent-bull/40 font-medium">
+                      ₹{hitT2 ? r.premium.target_1 : r.premium.target_2}
+                      {#if (hitT2 ? r.premium.pct_t1 : r.premium.pct_t2) != null}
+                        <span class="text-[9px] font-normal ml-0.5">+{hitT2 ? r.premium.pct_t1 : r.premium.pct_t2}%</span>
+                      {/if}
+                    </div>
+                  </div>
+                  <div title="Peak premium and the point-in-time it was reached from entry.">
+                    <div class="text-[9px] uppercase text-ink-dim">Peak</div>
+                    <div class="num text-accent-bull font-semibold">
+                      +{r.mfe}%
+                      {#if r.bars_to_mfe != null}<span class="text-[9px] font-normal text-ink-dim ml-0.5">@ {r.bars_to_mfe}m</span>{/if}
+                    </div>
+                  </div>
+                </div>
+                <!-- Row 3: sub-line: drawdown survived + time to outcome + stop-loss for context -->
+                <div class="mt-1.5 pt-1 border-t border-line/20 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9px] text-ink-dim">
+                  {#if r.mae != null}
+                    <span title="Deepest drawdown the trade endured before winning — trader would have had to sit through this.">
+                      DD survived <b class="text-accent-bear/70 num">{r.mae}%</b>
+                      {#if r.bars_to_mae != null}<span class="num"> @ {r.bars_to_mae}m</span>{/if}
+                    </span>
+                  {/if}
+                  {#if r.bars != null}
+                    <span title="Minutes from entry to terminal outcome (hit T1 or T2).">
+                      Duration <b class="text-ink num">{r.bars}m</b>
+                    </span>
+                  {/if}
+                  {#if r.premium.stop != null}
+                    <span title="Stop premium — the trade was risking this.">
+                      SL was ₹<b class="text-accent-bear/70 num">{r.premium.stop}</b>
+                    </span>
+                  {/if}
+                </div>
               </div>
             {/each}
           </div>
         {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no wins in range</div>{/if}
       </div>
 
-      <div class="card p-3" title="Worst 3 losses by MAE — biggest drawdowns your losing trades endured. Cause tag = why the labeler thinks they died.">
+      <!-- ── 💥 WORST TRADES ── -->
+      <div class="card p-3" title="Worst 3 losses by MAE. Cards show entry, SL exit with % loss, the T1/T2 targets that never triggered (faded), and the peak the trade reached BEFORE reversing — the 'regret' number.">
         <div class="flex items-baseline gap-2 mb-2">
           <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">💥 Worst trades</div>
-          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">top 3 by MAE</span>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">top 3 by drawdown</span>
         </div>
         {#if summary.worst_trades?.length}
-          <div class="space-y-1.5">
+          <div class="space-y-2">
             {#each summary.worst_trades as r}
+              {@const side = r.trade_type === 'CE_buy' ? 'CE' : 'PE'}
               {@const causeMeta = r.sl_cause ? (SL_CAUSE_LABEL[r.sl_cause] || { label: r.sl_cause, help: '' }) : null}
-              <div class="flex items-center gap-2 p-1.5 rounded bg-bg-800/40 text-[11px]"
-                   title={`Idea #${r.id} — ${r.symbol} ${r.trade_type === 'CE_buy' ? 'CE' : 'PE'} · ${r.confidence || 'no tier'}\nEntered ${fmtIstDate(r.created_at)} @ ₹${r.entry_price} → exited ₹${r.exit_price}\nMAE: ${r.mae}% · ${r.bars ?? '—'}m to SL\n${causeMeta ? '\nCause: ' + causeMeta.label + ' — ' + causeMeta.help : ''}`}>
-                <span class="text-[9px] text-ink-dim w-10">#{r.id}</span>
-                <span class="font-medium text-ink w-24 truncate">{r.symbol} <span class="text-[9px] text-ink-muted">{r.trade_type === 'CE_buy' ? 'CE' : 'PE'}</span></span>
-                <span class="text-[9px] uppercase font-medium px-1 rounded {r.confidence === 'High' ? 'bg-accent-info/15 text-accent-info' : r.confidence === 'Medium' ? 'bg-accent-warn/15 text-accent-warn' : 'bg-ink-dim/10 text-ink-muted'}">{r.confidence || '—'}</span>
-                {#if causeMeta}<span class="text-[9px] text-accent-warn/80">{causeMeta.label}</span>{/if}
-                <span class="ml-auto num font-semibold text-accent-bear">{r.mae}%</span>
-                <span class="text-[9px] text-ink-dim num w-12 text-right">{r.bars ?? '—'}m</span>
+              <div class="rounded border border-accent-bear/25 bg-accent-bear/[0.04] px-2.5 py-2 text-[11px]">
+                <!-- Row 1: id · symbol · date -->
+                <div class="flex items-center gap-2 mb-1.5">
+                  <span class="text-[9px] text-ink-dim">#{r.id}</span>
+                  <span class="font-semibold text-ink">{r.symbol}</span>
+                  <span class="text-[10px] font-medium px-1.5 py-0.5 rounded {r.trade_type === 'CE_buy' ? 'bg-accent-bull/15 text-accent-bull' : 'bg-accent-bear/15 text-accent-bear'}">{side}</span>
+                  <span class="text-[10px] font-medium px-1.5 py-0.5 rounded {confChip(r.confidence)}">{r.confidence || '—'}</span>
+                  <span class="ml-auto text-[10px] text-ink-dim num" title={`Idea created ${new Date(r.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`}>
+                    {fmtIstDay(r.created_at)} · {fmtIstMin(r.created_at)}
+                  </span>
+                </div>
+                <!-- Row 2: entry · SL exit (loss) · peak (regret) · time -->
+                <div class="grid grid-cols-4 gap-x-2 gap-y-1 text-[10px]">
+                  <div>
+                    <div class="text-[9px] uppercase text-ink-dim">Entry</div>
+                    <div class="num text-ink font-medium">₹{r.entry_price ?? '—'}</div>
+                  </div>
+                  <div title="Auto-labeler exit price (SL hit).">
+                    <div class="text-[9px] uppercase text-ink-dim">Hit SL</div>
+                    <div class="num text-accent-bear font-semibold">
+                      ₹{r.exit_price ?? r.premium.stop ?? '—'}
+                      <span class="text-[9px] font-normal ml-0.5">{r.mae}%</span>
+                    </div>
+                  </div>
+                  <div title="Highest premium the trade reached before reversing to SL — the 'almost won' moment.">
+                    <div class="text-[9px] uppercase text-ink-dim">Peak (regret)</div>
+                    <div class="num text-accent-bull/85 font-semibold">
+                      ₹{r.mfe_price ?? '—'}
+                      {#if r.mfe != null}<span class="text-[9px] font-normal ml-0.5">+{r.mfe}%</span>{/if}
+                    </div>
+                    {#if r.bars_to_mfe != null}<div class="text-[8px] text-ink-dim num">peaked @ {r.bars_to_mfe}m</div>{/if}
+                  </div>
+                  <div title="Minutes from entry to SL — how long the trade lasted.">
+                    <div class="text-[9px] uppercase text-ink-dim">Time to SL</div>
+                    <div class="num text-ink font-medium">{r.bars ?? '—'}m</div>
+                  </div>
+                </div>
+                <!-- Row 3: missed targets (faded) -->
+                <div class="mt-1.5 grid grid-cols-2 gap-x-2 text-[10px]">
+                  <div title="T1 target that never triggered. If price had held, this would have been the exit.">
+                    <div class="text-[9px] uppercase text-ink-dim">T1 (missed)</div>
+                    <div class="num text-accent-bull/40 font-medium">
+                      ₹{r.premium.target_1 ?? '—'}
+                      {#if r.premium.pct_t1 != null}<span class="text-[9px] font-normal ml-0.5">+{r.premium.pct_t1}%</span>{/if}
+                    </div>
+                  </div>
+                  <div title="T2 target that never triggered.">
+                    <div class="text-[9px] uppercase text-ink-dim">T2 (missed)</div>
+                    <div class="num text-accent-bull/40 font-medium">
+                      ₹{r.premium.target_2 ?? '—'}
+                      {#if r.premium.pct_t2 != null}<span class="text-[9px] font-normal ml-0.5">+{r.premium.pct_t2}%</span>{/if}
+                    </div>
+                  </div>
+                </div>
+                <!-- Row 4: SL cause + planned stop -->
+                <div class="mt-1.5 pt-1 border-t border-line/20 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9px] text-ink-dim">
+                  {#if causeMeta}
+                    <span title={causeMeta.help}>
+                      Cause <b class="text-accent-warn">{causeMeta.label}</b>
+                    </span>
+                  {/if}
+                  {#if r.premium.stop != null}
+                    <span title="The stop premium the scanner planned at emit — what the trader would have set.">
+                      Planned SL ₹<b class="text-accent-bear/70 num">{r.premium.stop}</b>
+                    </span>
+                  {/if}
+                </div>
               </div>
             {/each}
           </div>

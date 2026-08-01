@@ -721,42 +721,81 @@ export function buildArchiveRouter() {
         })
         .sort((a, b) => (MP_ORDER[a.max_pain_bias] || 99) - (MP_ORDER[b.max_pain_bias] || 99));
 
-      // Best / Worst trades — top-3 MFE (best) and worst-3 MAE (biggest drawdown loss)
+      // Best / Worst trades — top-3 MFE (best) and worst-3 MAE (biggest drawdown loss).
+      // Selects the premium block from enrichment so the UI can show target
+      // levels (T1/T2) that were hit / missed, plus the drawdown the winner
+      // survived and the peak the loser reached before reversing.
+      const _shapeTrade = (r) => {
+        const prem = r.premium || {};
+        const num = (v, d = 2) => (v == null ? null : +(+v).toFixed(d));
+        return {
+          id: r.id, symbol: r.symbol, trade_type: r.trade_type, confidence: r.confidence,
+          status: r.auto_label_status,
+          created_at: r.created_at,
+          bars: r.bars,
+          bars_to_mfe: r.bars_to_mfe,
+          bars_to_mae: r.bars_to_mae,
+          entry_price: num(r.entry_price),
+          exit_price:  num(r.exit_price),
+          mfe: num(r.mfe, 1),
+          mae: num(r.mae, 1),
+          mfe_price: num(r.mfe_price),
+          mae_price: num(r.mae_price),
+          sl_cause:  r.sl_cause,
+          // Premium plan at emit — the levels the trader would have used
+          premium: {
+            entry:    num(prem.entry),
+            stop:     num(prem.stop),
+            target_1: num(prem.target_1),
+            target_2: num(prem.target_2),
+            pct_t1:   prem.pct_t1 != null ? +(+prem.pct_t1).toFixed(1) : null,
+            pct_t2:   prem.pct_t2 != null ? +(+prem.pct_t2).toFixed(1) : null,
+          },
+        };
+      };
+
       const bestQ = await pool.query(`
         SELECT id, regexp_replace(symbol, '^(NSE|BSE):', '') AS symbol, trade_type, confidence,
-               auto_label_status, auto_label_max_favor_pct AS mfe,
-               auto_label_entry_price AS entry_price, auto_label_exit_price AS exit_price,
-               auto_label_bars_to_outcome AS bars, created_at
+               auto_label_status,
+               auto_label_max_favor_pct   AS mfe,
+               auto_label_max_adverse_pct AS mae,
+               auto_label_mfe_price       AS mfe_price,
+               auto_label_mae_price       AS mae_price,
+               auto_label_entry_price     AS entry_price,
+               auto_label_exit_price      AS exit_price,
+               auto_label_bars_to_outcome AS bars,
+               auto_label_bars_to_mfe     AS bars_to_mfe,
+               auto_label_bars_to_mae     AS bars_to_mae,
+               enrichment->'premium'      AS premium,
+               created_at
         FROM ideas ${where} ${where ? 'AND' : 'WHERE'} auto_label_status IN ('hit_t1','hit_t2')
           AND auto_label_max_favor_pct IS NOT NULL
         ORDER BY auto_label_max_favor_pct DESC
         LIMIT 3
       `, params);
-      s.best_trades = bestQ.rows.map((r) => ({
-        id: r.id, symbol: r.symbol, trade_type: r.trade_type, confidence: r.confidence,
-        status: r.auto_label_status, mfe: r.mfe != null ? +(+r.mfe).toFixed(1) : null,
-        entry_price: r.entry_price != null ? +(+r.entry_price).toFixed(2) : null,
-        exit_price:  r.exit_price  != null ? +(+r.exit_price).toFixed(2)  : null,
-        bars: r.bars, created_at: r.created_at,
-      }));
+      s.best_trades = bestQ.rows.map(_shapeTrade);
+
       const worstQ = await pool.query(`
         SELECT id, regexp_replace(symbol, '^(NSE|BSE):', '') AS symbol, trade_type, confidence,
-               auto_label_status, auto_label_max_adverse_pct AS mae, auto_label_sl_cause AS sl_cause,
-               auto_label_entry_price AS entry_price, auto_label_exit_price AS exit_price,
-               auto_label_bars_to_outcome AS bars, created_at
+               auto_label_status,
+               auto_label_max_adverse_pct AS mae,
+               auto_label_max_favor_pct   AS mfe,
+               auto_label_sl_cause        AS sl_cause,
+               auto_label_mfe_price       AS mfe_price,
+               auto_label_mae_price       AS mae_price,
+               auto_label_entry_price     AS entry_price,
+               auto_label_exit_price      AS exit_price,
+               auto_label_bars_to_outcome AS bars,
+               auto_label_bars_to_mfe     AS bars_to_mfe,
+               auto_label_bars_to_mae     AS bars_to_mae,
+               enrichment->'premium'      AS premium,
+               created_at
         FROM ideas ${where} ${where ? 'AND' : 'WHERE'} auto_label_status = 'hit_sl'
           AND auto_label_max_adverse_pct IS NOT NULL
         ORDER BY auto_label_max_adverse_pct ASC
         LIMIT 3
       `, params);
-      s.worst_trades = worstQ.rows.map((r) => ({
-        id: r.id, symbol: r.symbol, trade_type: r.trade_type, confidence: r.confidence,
-        status: r.auto_label_status, mae: r.mae != null ? +(+r.mae).toFixed(1) : null,
-        sl_cause: r.sl_cause,
-        entry_price: r.entry_price != null ? +(+r.entry_price).toFixed(2) : null,
-        exit_price:  r.exit_price  != null ? +(+r.exit_price).toFixed(2)  : null,
-        bars: r.bars, created_at: r.created_at,
-      }));
+      s.worst_trades = worstQ.rows.map(_shapeTrade);
 
       // Daily equity curve — cumulative auto-label wins vs losses count per IST day.
       // (Not P&L in rupees — we don't track sizing; this is trade-count momentum.)
