@@ -103,6 +103,20 @@
   function filterConfidence(c: string) { if (!CONF_OPTIONS.includes(c)) return; selectedConf = new Set([c]); void load(); }
   function filterDirConf(t: 'CE_buy' | 'PE_buy', c: string) { trade = t; selectedConf = new Set([c]); void load(); }
 
+  // Splice a single updated idea back into the local ideas[] after an
+  // in-place action (status change / auto-label / telegram send). Keeps
+  // the tile / row hot-updating without refetching the whole list.
+  //
+  // Summary panels are aggregate stats and only refresh on full reload;
+  // they'll re-sync next time the user hits Refresh or changes a filter.
+  function onIdeaChanged(updated: Idea) {
+    const idx = ideas.findIndex((x) => x.id === updated.id);
+    if (idx < 0) return;
+    // Preserve existing fields not returned by the archive PATCH (e.g. enrichment).
+    const merged = { ...ideas[idx], ...updated };
+    ideas = [...ideas.slice(0, idx), merged, ...ideas.slice(idx + 1)];
+  }
+
   async function load() {
     loading = true; err = null;
     const q: ArchiveQuery = {
@@ -949,10 +963,12 @@
     </div>
     {#if viewMode === 'grid'}
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-        {#each ideas as idea (idea.id)}<IdeaTile {idea} />{/each}
+        {#each ideas as idea (idea.id)}
+          <IdeaTile {idea} onChanged={onIdeaChanged} />
+        {/each}
       </div>
     {:else}
-      <IdeasTable {ideas} />
+      <IdeasTable {ideas} onChanged={onIdeaChanged} />
     {/if}
   {:else if !loading && !err}
     <div class="card p-4 text-[11px] text-ink-dim italic text-center">No ideas match these filters.</div>

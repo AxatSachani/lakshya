@@ -10,8 +10,9 @@
 
   import type { Idea } from '$lib/api/types';
   import { fmtNum } from '$lib/format';
+  import IdeaActions from '../IdeaActions.svelte';
 
-  let { ideas }: { ideas: Idea[] } = $props();
+  let { ideas, onChanged }: { ideas: Idea[]; onChanged?: (updated: Idea) => void } = $props();
 
   let expanded = $state<Set<number>>(new Set());
   function toggle(id: number) {
@@ -206,43 +207,92 @@
           {#if isOpen}
             <tr class="bg-bg-800/40">
               <td colspan="13" class="px-4 py-3">
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-[11px]">
-                  {#if i.reasoning?.length}
-                    <div>
-                      <div class="text-[9px] uppercase tracking-wider text-ink-dim mb-1 font-medium">Thesis</div>
-                      <ul class="space-y-0.5 pl-3 list-disc marker:text-ink-dim">
-                        {#each i.reasoning as r}<li class="text-ink">{r}</li>{/each}
-                      </ul>
-                    </div>
-                  {/if}
-                  {#if i.warnings?.length}
-                    <div>
-                      <div class="text-[9px] uppercase tracking-wider text-accent-warn mb-1 font-medium">Warnings</div>
-                      <ul class="space-y-0.5 pl-3 list-disc marker:text-accent-warn/60">
-                        {#each i.warnings as w}<li class="text-ink">{w}</li>{/each}
-                      </ul>
-                    </div>
-                  {/if}
-                  <div class="grid grid-cols-2 gap-x-3 gap-y-1">
-                    {#if i.max_pain != null}
-                      <div><div class="text-[9px] uppercase text-ink-dim">Max Pain</div><div class="num text-ink">{i.max_pain} <span class="text-[9px] text-ink-dim">({i.max_pain_bias ?? '—'})</span></div></div>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-[11px]">
+                  <!-- Column 1: spot + premium levels -->
+                  <div class="space-y-1">
+                    <div class="text-[9px] uppercase tracking-wider text-ink-dim font-medium mb-1">Levels</div>
+                    {#if i.spot != null}<div title="Underlying spot price at emit."><span class="text-ink-dim">Spot</span> <span class="num text-ink">{fmtNum(i.spot, 2)}</span></div>{/if}
+                    {#if i.stop != null}
+                      <div title="Spot-level stop — hit this and the setup is invalidated."><span class="text-ink-dim">Spot stop</span> <span class="num text-ink">{fmtNum(i.stop, 2)}</span> {#if i.risk_points != null}<span class="text-[9px] text-ink-dim">({fmtNum(i.risk_points, 1)} pts)</span>{/if}</div>
                     {/if}
-                    {#if i.pcr != null}<div><div class="text-[9px] uppercase text-ink-dim">PCR</div><div class="num text-ink">{i.pcr.toFixed(2)}</div></div>{/if}
-                    {#if i.iv != null}<div><div class="text-[9px] uppercase text-ink-dim">IV</div><div class="num text-ink">{i.iv.toFixed(1)} <span class="text-[9px] text-ink-dim">({i.iv_regime ?? '—'})</span></div></div>{/if}
-                    {#if i.delta != null}<div><div class="text-[9px] uppercase text-ink-dim">Δ</div><div class="num text-ink">{i.delta.toFixed(2)}</div></div>{/if}
-                    {#if i.auto_label_max_favor_pct != null}<div><div class="text-[9px] uppercase text-ink-dim">MFE</div><div class="num text-accent-bull">+{i.auto_label_max_favor_pct.toFixed(1)}%</div></div>{/if}
-                    {#if i.auto_label_max_adverse_pct != null}<div><div class="text-[9px] uppercase text-ink-dim">MAE</div><div class="num text-accent-bear">{i.auto_label_max_adverse_pct.toFixed(1)}%</div></div>{/if}
+                    {#if i.enrichment?.premium?.entry != null}<div title="Entry premium — expected option price at entry."><span class="text-ink-dim">Entry ₹</span> <span class="num text-ink">₹{fmtNum(i.enrichment.premium.entry, 2)}</span></div>{/if}
+                    {#if i.enrichment?.premium?.stop != null}<div title="Stop premium — exit at this option price if hit."><span class="text-ink-dim">Stop ₹</span> <span class="num text-accent-bear/80">₹{fmtNum(i.enrichment.premium.stop, 2)}</span></div>{/if}
+                    {#if i.enrichment?.premium?.target_1 != null}<div title="T1 premium — first profit target."><span class="text-ink-dim">T1 ₹</span> <span class="num text-accent-bull/80">₹{fmtNum(i.enrichment.premium.target_1, 2)}</span> {#if i.enrichment.premium.pct_t1 != null}<span class="text-[9px] text-accent-bull/60">+{i.enrichment.premium.pct_t1}%</span>{/if}</div>{/if}
+                    {#if i.enrichment?.premium?.target_2 != null}<div title="T2 premium — extended profit target."><span class="text-ink-dim">T2 ₹</span> <span class="num text-accent-bull/80">₹{fmtNum(i.enrichment.premium.target_2, 2)}</span> {#if i.enrichment.premium.pct_t2 != null}<span class="text-[9px] text-accent-bull/60">+{i.enrichment.premium.pct_t2}%</span>{/if}</div>{/if}
+                  </div>
+
+                  <!-- Column 2: greeks + IV + max pain + PCR -->
+                  <div class="space-y-1">
+                    <div class="text-[9px] uppercase tracking-wider text-ink-dim font-medium mb-1">Greeks &amp; regime</div>
+                    {#if i.delta != null}<div title="Delta — premium sensitivity to a 1-point spot move."><span class="text-ink-dim">Δ</span> <span class="num text-ink">{i.delta.toFixed(2)}</span></div>{/if}
+                    {#if i.theta != null}<div title="Theta — daily premium decay in ₹."><span class="text-ink-dim">θ</span> <span class="num text-ink">{i.theta.toFixed(1)}</span></div>{/if}
+                    {#if i.iv != null}<div title="Leg IV at emit + ATM IV regime."><span class="text-ink-dim">IV</span> <span class="num text-ink">{i.iv.toFixed(1)}</span> <span class="text-[9px] text-ink-dim">({i.iv_regime ?? '—'})</span></div>{/if}
+                    {#if i.max_pain != null}<div title="Max Pain strike + directional bias."><span class="text-ink-dim">Max Pain</span> <span class="num text-ink">{i.max_pain}</span> <span class="text-[9px] text-ink-dim">({i.max_pain_bias ?? '—'})</span></div>{/if}
+                    {#if i.pcr != null}<div title="Put-Call ratio at emit."><span class="text-ink-dim">PCR</span> <span class="num text-ink">{i.pcr.toFixed(2)}</span></div>{/if}
+                    {#if i.confidence}<div title="Confidence tier assigned at emit."><span class="text-ink-dim">Conf</span> <span class="text-ink">{i.confidence}</span></div>{/if}
+                    {#if i.engine_version}<div title="Which engine emitted this idea."><span class="text-ink-dim">Engine</span> <span class="font-mono text-ink">{i.engine_version}</span></div>{/if}
+                  </div>
+
+                  <!-- Column 3: excursion / auto-label KPIs -->
+                  <div class="space-y-1">
+                    <div class="text-[9px] uppercase tracking-wider text-ink-dim font-medium mb-1">Excursion</div>
+                    {#if i.auto_label_max_favor_pct != null}<div title="Max Favorable Excursion — peak return before terminal."><span class="text-ink-dim">MFE</span> <span class="num text-accent-bull">{i.auto_label_max_favor_pct >= 0 ? '+' : ''}{i.auto_label_max_favor_pct.toFixed(1)}%</span> {#if i.auto_label_bars_to_mfe != null}<span class="text-[9px] text-ink-dim">@ {i.auto_label_bars_to_mfe}m</span>{/if}</div>{/if}
+                    {#if i.auto_label_max_adverse_pct != null}<div title="Max Adverse Excursion — deepest drawdown before terminal."><span class="text-ink-dim">MAE</span> <span class="num text-accent-bear">{i.auto_label_max_adverse_pct.toFixed(1)}%</span> {#if i.auto_label_bars_to_mae != null}<span class="text-[9px] text-ink-dim">@ {i.auto_label_bars_to_mae}m</span>{/if}</div>{/if}
+                    {#if i.auto_label_bars_to_outcome != null}<div title="Minutes from entry to terminal outcome."><span class="text-ink-dim">Bars→outcome</span> <span class="num text-ink">{i.auto_label_bars_to_outcome}m</span></div>{/if}
+                    {#if i.auto_label_trail_status}<div title="What a 5m EMA21 trail-stop would have done."><span class="text-ink-dim">Trail</span> <span class="text-ink">{i.auto_label_trail_status}</span></div>{/if}
+                    {#if i.auto_label_sl_cause}<div title="Why the auto-labeler thinks this SL trade died."><span class="text-ink-dim">SL cause</span> <span class="text-accent-warn/90">{i.auto_label_sl_cause}</span></div>{/if}
+                  </div>
+
+                  <!-- Column 4: timestamps -->
+                  <div class="space-y-1">
+                    <div class="text-[9px] uppercase tracking-wider text-ink-dim font-medium mb-1">Timeline (IST)</div>
+                    {#if i.created_at}<div><span class="text-ink-dim">Created</span> <span class="text-ink">{new Date(i.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+                    {#if i.followed_at}<div><span class="text-ink-dim">Followed</span> <span class="text-accent-info">{new Date(i.followed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+                    {#if i.hit_t1_at}<div><span class="text-ink-dim">Hit T1</span> <span class="text-accent-bull">{new Date(i.hit_t1_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+                    {#if i.hit_t2_at}<div><span class="text-ink-dim">Hit T2</span> <span class="text-accent-bull">{new Date(i.hit_t2_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+                    {#if i.hit_stop_at}<div><span class="text-ink-dim">Hit Stop</span> <span class="text-accent-bear">{new Date(i.hit_stop_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+                    {#if i.dismissed_at}<div><span class="text-ink-dim">Dismissed</span> <span class="text-ink-muted">{new Date(i.dismissed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+                    {#if i.auto_label_run_at}<div><span class="text-ink-dim">Auto-label run</span> <span class="text-ink">{new Date(i.auto_label_run_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
                   </div>
                 </div>
+
+                {#if i.reasoning?.length || i.warnings?.length}
+                  <div class="mt-3 pt-2 border-t border-line/40 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {#if i.reasoning?.length}
+                      <div>
+                        <div class="text-[9px] uppercase tracking-wider text-ink-dim mb-1 font-medium">Thesis</div>
+                        <ul class="space-y-0.5 pl-3 list-disc marker:text-ink-dim">
+                          {#each i.reasoning as r}<li class="text-ink">{r}</li>{/each}
+                        </ul>
+                      </div>
+                    {/if}
+                    {#if i.warnings?.length}
+                      <div>
+                        <div class="text-[9px] uppercase tracking-wider text-accent-warn mb-1 font-medium">Warnings</div>
+                        <ul class="space-y-0.5 pl-3 list-disc marker:text-accent-warn/60">
+                          {#each i.warnings as w}<li class="text-ink">{w}</li>{/each}
+                        </ul>
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+
                 {#if i.auto_label_trace?.summary}
                   <div class="mt-3 pt-2 border-t border-line/40">
                     <div class="text-[9px] uppercase tracking-wider text-ink-dim mb-1 font-medium">Auto-label narrative</div>
                     <div class="text-ink text-[11px] leading-relaxed">{i.auto_label_trace.summary}</div>
                   </div>
                 {/if}
+
                 {#if i.invalidation}
-                  <div class="mt-2 text-[10px] text-ink-muted italic">Invalidation: {i.invalidation}</div>
+                  <div class="mt-2 text-[10px] text-ink-muted italic"
+                       title="Structural condition that invalidates the setup.">Invalidation: {i.invalidation}</div>
                 {/if}
+
+                <!-- Action bar -->
+                <div class="mt-3 pt-2 border-t border-line/40">
+                  <IdeaActions idea={i} onChanged={onChanged} />
+                </div>
               </td>
             </tr>
           {/if}

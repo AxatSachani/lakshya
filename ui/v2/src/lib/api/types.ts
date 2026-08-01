@@ -89,7 +89,13 @@ export interface Idea {
   telegram_sent_at?: string | null;
   telegram_send_count?: number;
   telegram_message_id?: number | null;
+  // Terminal-status timestamps (set when user marks a status via /api/archive/ideas PATCH)
   followed_at?: string | null;
+  hit_t1_at?: string | null;
+  hit_t2_at?: string | null;
+  hit_stop_at?: string | null;
+  dismissed_at?: string | null;
+  notes?: string | null;
   // V2: auto-outcome labeler (separate from manual status)
   auto_label_status?: 'hit_t1' | 'hit_t2' | 'hit_sl' | 'expired' | 'never_triggered' | null;
   auto_label_entered_at?: string | null;

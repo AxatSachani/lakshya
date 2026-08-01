@@ -1,8 +1,9 @@
 <script lang="ts">
   import { fmtNum } from '$lib/format';
   import type { Idea } from '$lib/api/types';
+  import IdeaActions from './IdeaActions.svelte';
 
-  let { idea }: { idea: Idea } = $props();
+  let { idea, onChanged }: { idea: Idea; onChanged?: (updated: Idea) => void } = $props();
 
   let expanded = $state(false);
 
@@ -142,9 +143,75 @@
 
   {#if expanded}
     <div class="px-3 py-2 border-t border-line/40 space-y-2 text-[10px]">
+      <!-- Detail grid: spot / premium / greeks / meta — matches legacy expanded row -->
+      <div class="grid grid-cols-2 gap-x-3 gap-y-1">
+        {#if idea.spot != null}
+          <div title="Underlying spot price at idea emission."><span class="text-ink-dim uppercase">Spot @ emit</span> <span class="num text-ink">{fmtNum(idea.spot, 2)}</span></div>
+        {/if}
+        {#if idea.stop != null}
+          <div title="Spot-level stop loss. Distance below (CE) or above (PE) entry.">
+            <span class="text-ink-dim uppercase">Spot stop</span>
+            <span class="num text-ink">{fmtNum(idea.stop, 2)}</span>
+            {#if idea.risk_points != null}<span class="text-[9px] text-ink-dim">({fmtNum(idea.risk_points, 1)} pts)</span>{/if}
+          </div>
+        {/if}
+        {#if idea.enrichment?.premium?.entry != null}
+          <div title="Entry premium — the option price at which the scanner expects entry.">
+            <span class="text-ink-dim uppercase">Entry ₹</span> <span class="num text-ink">₹{fmtNum(idea.enrichment.premium.entry, 2)}</span>
+          </div>
+        {/if}
+        {#if idea.enrichment?.premium?.stop != null}
+          <div title="Stop premium — exit at this option price if hit.">
+            <span class="text-ink-dim uppercase">Stop ₹</span> <span class="num text-accent-bear/80">₹{fmtNum(idea.enrichment.premium.stop, 2)}</span>
+          </div>
+        {/if}
+        {#if idea.enrichment?.premium?.target_1 != null}
+          <div title="T1 premium — first profit target. Recommended: book 50% here.">
+            <span class="text-ink-dim uppercase">T1 ₹</span>
+            <span class="num text-accent-bull/80">₹{fmtNum(idea.enrichment.premium.target_1, 2)}</span>
+            {#if idea.enrichment.premium.pct_t1 != null}<span class="text-[9px] text-accent-bull/60">+{idea.enrichment.premium.pct_t1}%</span>{/if}
+          </div>
+        {/if}
+        {#if idea.enrichment?.premium?.target_2 != null}
+          <div title="T2 premium — extended profit target. Recommended: book remaining 50% here or trail.">
+            <span class="text-ink-dim uppercase">T2 ₹</span>
+            <span class="num text-accent-bull/80">₹{fmtNum(idea.enrichment.premium.target_2, 2)}</span>
+            {#if idea.enrichment.premium.pct_t2 != null}<span class="text-[9px] text-accent-bull/60">+{idea.enrichment.premium.pct_t2}%</span>{/if}
+          </div>
+        {/if}
+        {#if idea.delta != null}
+          <div title="Delta at emit — how much premium moves per 1-point spot move."><span class="text-ink-dim uppercase">Δ</span> <span class="num text-ink">{idea.delta.toFixed(2)}</span></div>
+        {/if}
+        {#if idea.theta != null}
+          <div title="Theta at emit — daily premium decay in ₹."><span class="text-ink-dim uppercase">θ</span> <span class="num text-ink">{idea.theta.toFixed(1)}</span></div>
+        {/if}
+        {#if idea.iv != null}
+          <div title="Leg IV at emit + ATM IV regime (high / normal / low)."><span class="text-ink-dim uppercase">IV</span> <span class="num text-ink">{idea.iv.toFixed(1)}</span> <span class="text-[9px] text-ink-dim">({idea.iv_regime ?? '—'})</span></div>
+        {/if}
+        {#if idea.max_pain != null}
+          <div title="Max Pain strike + directional bias (tailwind / headwind / neutral)."><span class="text-ink-dim uppercase">Max Pain</span> <span class="num text-ink">{idea.max_pain}</span> <span class="text-[9px] text-ink-dim">({idea.max_pain_bias ?? '—'})</span></div>
+        {/if}
+        {#if idea.pcr != null}
+          <div title="Put-Call ratio at emit."><span class="text-ink-dim uppercase">PCR</span> <span class="num text-ink">{idea.pcr.toFixed(2)}</span></div>
+        {/if}
+        {#if idea.confidence}
+          <div title="Confidence tier assigned at emit."><span class="text-ink-dim uppercase">Conf</span> <span class="text-ink">{idea.confidence}</span></div>
+        {/if}
+      </div>
+
+      <!-- Timestamps: created + terminal marks -->
+      <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 pt-1 border-t border-line/40 text-[10px]">
+        {#if idea.created_at}<div><span class="text-ink-dim uppercase">Created</span> <span class="text-ink">{new Date(idea.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+        {#if idea.followed_at}<div><span class="text-ink-dim uppercase">Followed</span> <span class="text-accent-info">{new Date(idea.followed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+        {#if idea.hit_t1_at}<div><span class="text-ink-dim uppercase">Hit T1</span> <span class="text-accent-bull">{new Date(idea.hit_t1_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+        {#if idea.hit_t2_at}<div><span class="text-ink-dim uppercase">Hit T2</span> <span class="text-accent-bull">{new Date(idea.hit_t2_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+        {#if idea.hit_stop_at}<div><span class="text-ink-dim uppercase">Hit Stop</span> <span class="text-accent-bear">{new Date(idea.hit_stop_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+        {#if idea.dismissed_at}<div><span class="text-ink-dim uppercase">Dismissed</span> <span class="text-ink-muted">{new Date(idea.dismissed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
+      </div>
+
       {#if idea.reasoning?.length}
-        <div>
-          <div class="text-ink-dim uppercase tracking-wider mb-1">Thesis</div>
+        <div class="pt-1 border-t border-line/40">
+          <div class="text-ink-dim uppercase tracking-wider mb-1" title="Reasoning the scanner emitted at idea-creation time.">Thesis</div>
           <ul class="space-y-0.5 pl-3 list-disc marker:text-ink-dim">
             {#each idea.reasoning as r}<li class="text-ink">{r}</li>{/each}
           </ul>
@@ -152,49 +219,29 @@
       {/if}
       {#if idea.warnings?.length}
         <div>
-          <div class="text-accent-warn uppercase tracking-wider mb-1">Warnings</div>
+          <div class="text-accent-warn uppercase tracking-wider mb-1" title="Warnings the scanner attached to the idea (VIX spike, near key OI level, near expiry etc).">Warnings</div>
           <ul class="space-y-0.5 pl-3 list-disc marker:text-accent-warn/60">
             {#each idea.warnings as w}<li class="text-ink">{w}</li>{/each}
           </ul>
         </div>
       {/if}
-      <div class="grid grid-cols-2 gap-2 pt-1 border-t border-line/40">
-        {#if idea.max_pain != null}
-          <div>
-            <div class="text-ink-dim uppercase">Max Pain @ emit</div>
-            <div class="num text-ink">{idea.max_pain} <span class="text-[9px] text-ink-dim">({idea.max_pain_bias ?? '—'})</span></div>
-          </div>
-        {/if}
-        {#if idea.pcr != null}
-          <div>
-            <div class="text-ink-dim uppercase">PCR @ emit</div>
-            <div class="num text-ink">{idea.pcr.toFixed(2)}</div>
-          </div>
-        {/if}
-        {#if idea.iv != null}
-          <div>
-            <div class="text-ink-dim uppercase">IV @ emit</div>
-            <div class="num text-ink">{idea.iv.toFixed(1)} <span class="text-[9px] text-ink-dim">({idea.iv_regime ?? '—'})</span></div>
-          </div>
-        {/if}
-        {#if idea.delta != null}
-          <div>
-            <div class="text-ink-dim uppercase">Δ @ emit</div>
-            <div class="num text-ink">{idea.delta.toFixed(2)}</div>
-          </div>
-        {/if}
-      </div>
       {#if idea.auto_label_trace?.summary}
-        <div class="mt-1 pt-2 border-t border-line/40">
-          <div class="text-ink-dim uppercase mb-1">Auto-label narrative</div>
+        <div class="pt-2 border-t border-line/40">
+          <div class="text-ink-dim uppercase mb-1" title="Human-readable summary of what the auto-labeler walker found.">Auto-label narrative</div>
           <div class="text-ink text-[10px] leading-relaxed">{idea.auto_label_trace.summary}</div>
         </div>
       {/if}
       {#if idea.invalidation}
-        <div class="pt-2 border-t border-line/40 text-[10px] text-ink-muted italic">
+        <div class="pt-2 border-t border-line/40 text-[10px] text-ink-muted italic"
+             title="Structural condition that would invalidate the setup (e.g. 5m close beyond key level). If it fires before SL, the labeler tags the SL as 'thesis_invalidated_pre_sl'.">
           Invalidation: {idea.invalidation}
         </div>
       {/if}
+
+      <!-- Action bar (status buttons + auto-label + notes + telegram) -->
+      <div class="pt-2 border-t border-line/40">
+        <IdeaActions {idea} onChanged={onChanged} />
+      </div>
     </div>
   {/if}
 </div>
