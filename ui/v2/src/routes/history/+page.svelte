@@ -14,6 +14,7 @@
   import { fmtNum } from '$lib/format';
   import IdeaTile from '$lib/components/IdeaTile.svelte';
   import IdeasTable from '$lib/components/history/IdeasTable.svelte';
+  import HelpTip from '$lib/components/HelpTip.svelte';
 
   const PRESETS: Array<{ label: string; days: number }> = [
     { label: '7d', days: 7 }, { label: '30d', days: 30 }, { label: '90d', days: 90 },
@@ -642,48 +643,106 @@
       </div>
 
       <!-- ── Time of day ── -->
-      <div class="card p-3" title="Idea-creation hour (IST) vs WR. Historical pattern: 11-12 best (post-open clarity), 13-14 pin drift, 09:15 & 14:45+ suppressed by engine.">
-        <div class="flex items-baseline gap-2 mb-2">
-          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Time of day</div>
-          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">IST hour by WR</span>
+      <div class="card p-3">
+        <div class="flex items-baseline gap-2 mb-2 flex-wrap">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold flex items-center">
+            Time of day
+            <HelpTip text={`Idea-creation hour (IST) vs auto-label win rate.
+
+• X-axis: hour the scanner emitted the idea (09-15 IST market hours).
+• Bar height: WR for that hour = wins / (wins + losses).
+• Bar color: green ≥55%, red ≤35%, amber in between.
+• Dashed line: 50% WR baseline.
+• Hover a bar for W/L, sample size, and avg MFE.
+
+Historical pattern: 11-12 IST performs best (post-open direction clarity), 13-14 IST is pin-drift territory, and 09:15 / 14:45+ are already suppressed by the engine's session gates.
+
+Small samples (n<5) are shown greyed — insufficient signal.`} />
+          </div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">IST hour · win rate</span>
+          {#if summary.by_hour?.length}
+            {@const totalN = (summary.by_hour || []).filter((r) => r.hour >= 9 && r.hour <= 15).reduce((s, r) => s + r.labelled, 0)}
+            <span class="ml-auto text-[10px] text-ink-dim num">n = {totalN}</span>
+          {/if}
         </div>
         {#if summary.by_hour?.length}
           {@const bars = (summary.by_hour || []).filter((r) => r.hour >= 9 && r.hour <= 15)}
           {#if bars.length}
-            <div class="flex items-end gap-1 h-24">
-              {#each bars as r}
-                {@const closed = r.wins + r.losses}
-                {@const tone = winRateTone(r.win_rate_pct, closed)}
-                {@const h = r.win_rate_pct != null ? Math.max(4, r.win_rate_pct * 0.9) : 2}
-                <div class="flex-1 flex flex-col items-center gap-0.5" title={`Hour ${r.hour}:xx IST · ${r.wins}W/${r.losses}L · n=${r.labelled}${r.avg_mfe != null ? ` · MFE ${fmtSignedPct(r.avg_mfe)}` : ''}`}>
-                  <div class="text-[8px] text-ink-dim">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(0) + '%' : ''}</div>
-                  <div class="w-full {toneBg(tone)} rounded-t opacity-80" style="height: {h}%"></div>
-                  <div class="text-[9px] text-ink-muted num">{String(r.hour).padStart(2, '0')}</div>
-                </div>
-              {/each}
+            <!-- 50% WR baseline dashed line rendered behind the bars -->
+            <div class="relative h-28">
+              <div class="absolute inset-x-0 border-t border-dashed border-ink-dim/30"
+                   style="top: {100 - 50 * 0.9}%"
+                   title="50% win-rate baseline"></div>
+              <div class="absolute inset-0 flex items-end gap-1 pt-1">
+                {#each bars as r}
+                  {@const closed = r.wins + r.losses}
+                  {@const tone = winRateTone(r.win_rate_pct, closed)}
+                  {@const h = r.win_rate_pct != null ? Math.max(4, r.win_rate_pct * 0.9) : 2}
+                  {@const dim = closed < SMALL_N}
+                  <div class="flex-1 flex flex-col items-center gap-0.5 cursor-help"
+                       title={`Hour ${String(r.hour).padStart(2,'0')}:xx IST · ${r.wins}W / ${r.losses}L · n=${r.labelled}${r.avg_mfe != null ? '\navg MFE ' + fmtSignedPct(r.avg_mfe) : ''}${dim ? '\n(sample too small — n < 5)' : ''}`}>
+                    <div class="text-[9px] {toneClass(tone)} font-semibold leading-none">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(0) + '%' : ''}</div>
+                    <div class="w-full {toneBg(tone)} rounded-t transition-opacity {dim ? 'opacity-30' : 'opacity-85 hover:opacity-100'}" style="height: {h}%"></div>
+                    <div class="text-[9px] text-ink-muted num leading-none">{String(r.hour).padStart(2, '0')}</div>
+                    <div class="text-[8px] text-ink-dim num leading-none">n{r.labelled}</div>
+                  </div>
+                {/each}
+              </div>
             </div>
           {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no labelled trades in market hours</div>{/if}
         {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
       </div>
 
       <!-- ── Weekday ── -->
-      <div class="card p-3" title="Weekday breakdown. Tue = NIFTY/BANKNIFTY weekly expiry congestion; Thu = NIFTY expiry; Fri = SENSEX expiry. Watch for gamma-day pin risk.">
-        <div class="flex items-baseline gap-2 mb-2">
-          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Weekday</div>
-          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">Mon-Fri WR</span>
+      <div class="card p-3">
+        <div class="flex items-baseline gap-2 mb-2 flex-wrap">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold flex items-center">
+            Weekday
+            <HelpTip text={`Weekday breakdown of auto-label win rate (Mon-Fri).
+
+• X-axis: day of the week the scanner emitted the idea.
+• Bar height + color: same WR + tone semantics as the hour chart.
+• Dashed line: 50% WR baseline.
+• Blue "e" chip under a weekday: index expiry day.
+    Tue = NIFTY/BANKNIFTY weekly expiry
+    Thu = NIFTY monthly
+    Fri = SENSEX weekly
+
+Expiry days carry gamma-pin risk — engine emits more but WR often dips because moves are choppier and mean-revert to Max Pain.`} />
+          </div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">Mon-Fri · win rate</span>
+          {#if summary.by_weekday?.length}
+            {@const totalN = summary.by_weekday.reduce((s, r) => s + r.labelled, 0)}
+            <span class="ml-auto text-[10px] text-ink-dim num">n = {totalN}</span>
+          {/if}
         </div>
         {#if summary.by_weekday?.length}
-          <div class="flex items-end gap-2 h-24">
-            {#each summary.by_weekday as r}
-              {@const closed = r.wins + r.losses}
-              {@const tone = winRateTone(r.win_rate_pct, closed)}
-              {@const h = r.win_rate_pct != null ? Math.max(4, r.win_rate_pct * 0.9) : 2}
-              <div class="flex-1 flex flex-col items-center gap-0.5" title={`${r.weekday} · ${r.wins}W/${r.losses}L · n=${r.labelled}${r.avg_mfe != null ? ` · MFE ${fmtSignedPct(r.avg_mfe)}` : ''}`}>
-                <div class="text-[8px] text-ink-dim">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(0) + '%' : ''}</div>
-                <div class="w-full {toneBg(tone)} rounded-t opacity-80" style="height: {h}%"></div>
-                <div class="text-[9px] text-ink-muted">{r.weekday}</div>
-              </div>
-            {/each}
+          {@const EXPIRY_DAY: Record<string, string> = { Tue: 'NIFTY/BN wk', Thu: 'NIFTY mo', Fri: 'SENSEX wk' }}
+          <div class="relative h-28">
+            <div class="absolute inset-x-0 border-t border-dashed border-ink-dim/30"
+                 style="top: {100 - 50 * 0.9}%"
+                 title="50% win-rate baseline"></div>
+            <div class="absolute inset-0 flex items-end gap-2 pt-1">
+              {#each summary.by_weekday as r}
+                {@const closed = r.wins + r.losses}
+                {@const tone = winRateTone(r.win_rate_pct, closed)}
+                {@const h = r.win_rate_pct != null ? Math.max(4, r.win_rate_pct * 0.9) : 2}
+                {@const dim = closed < SMALL_N}
+                {@const expiry = EXPIRY_DAY[r.weekday]}
+                <div class="flex-1 flex flex-col items-center gap-0.5 cursor-help"
+                     title={`${r.weekday} · ${r.wins}W / ${r.losses}L · n=${r.labelled}${r.avg_mfe != null ? '\navg MFE ' + fmtSignedPct(r.avg_mfe) : ''}${expiry ? '\nExpiry: ' + expiry : ''}${dim ? '\n(sample too small — n < 5)' : ''}`}>
+                  <div class="text-[9px] {toneClass(tone)} font-semibold leading-none">{r.win_rate_pct != null ? r.win_rate_pct.toFixed(0) + '%' : ''}</div>
+                  <div class="w-full {toneBg(tone)} rounded-t transition-opacity {dim ? 'opacity-30' : 'opacity-85 hover:opacity-100'}" style="height: {h}%"></div>
+                  <div class="text-[10px] text-ink-muted leading-none">{r.weekday}</div>
+                  {#if expiry}
+                    <div class="text-[8px] text-accent-info bg-accent-info/10 px-1 rounded leading-tight" title={`Expiry day: ${expiry}`}>e</div>
+                  {:else}
+                    <div class="text-[8px] text-ink-dim leading-none">·</div>
+                  {/if}
+                  <div class="text-[8px] text-ink-dim num leading-none">n{r.labelled}</div>
+                </div>
+              {/each}
+            </div>
           </div>
         {:else}<div class="text-[11px] text-ink-dim italic text-center py-4">no data</div>{/if}
       </div>
@@ -898,23 +957,72 @@
       </div>
     </section>
 
-    <!-- ═════ EQUITY CURVE (daily net trades sparkline) ═════ -->
+    <!-- ═════ TRADE-COUNT MOMENTUM (daily cumulative W − L) ═════ -->
     {#if summary.equity_curve?.length}
-      <section class="card p-3" title="Cumulative W-L (net trades) per IST day. Not P&L in ₹ — we don't track sizing. Positive slope = winning streak; negative = losing streak.">
-        <div class="flex items-baseline gap-2 mb-2">
-          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold">Trade-count momentum</div>
-          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">cumulative W − L per day</span>
-          <span class="ml-auto text-[10px] text-ink-dim">
-            {summary.equity_curve.length} days · peak {eqMax} · trough {eqMin} · latest {summary.equity_curve[summary.equity_curve.length - 1].cumulative_net}
+      {@const curve = summary.equity_curve}
+      {@const latest = curve[curve.length - 1].cumulative_net}
+      {@const firstDay = curve[0].day}
+      {@const lastDay = curve[curve.length - 1].day}
+      <!-- Zero-anchored scale: bars grow up from zero for positive, down for
+           negative. zeroTop = the % from the top where zero sits. -->
+      {@const zeroTop = eqRange > 0 ? ((eqMax - 0) / eqRange) * 100 : 50}
+      <section class="card p-3">
+        <div class="flex items-baseline gap-2 mb-2 flex-wrap">
+          <div class="text-[11px] uppercase tracking-wider text-ink-muted font-semibold flex items-center">
+            Trade-count momentum
+            <HelpTip text={`Daily cumulative (wins − losses) as auto-labelled trades resolve.
+
+• X-axis: one bar per IST calendar day in the filter range.
+• Y-axis: running total of W − L up to that day.
+• Bar color: green when cumulative ≥ 0, red when below.
+• Hover a day for its individual W/L and running total.
+
+Positive slope = winning streak. Flat = balanced. Negative slope = losing streak.
+Use it to spot rough patches ("4 red days in a row → pull risk") or momentum ("6 green days → engine is on").
+
+⚠ NOT P&L in ₹ — we don't track your position sizing. This is a count-based streak indicator only. For real ₹ P&L you'd need broker integration, which is deliberately out of scope (Angel is read-only).`} />
+          </div>
+          <span class="text-[9px] text-accent-info bg-accent-info/10 px-1.5 py-0.5 rounded">daily W − L, cumulative</span>
+          <span class="ml-auto flex items-baseline gap-3">
+            <span class="text-[10px] text-ink-dim">
+              {curve.length}d · peak <span class="text-accent-bull num">+{eqMax}</span> · trough <span class="text-accent-bear num">{eqMin}</span>
+            </span>
+            <span class="text-[10px] text-ink-dim">Now</span>
+            <span class="num text-lg font-semibold leading-none {latest >= 0 ? 'text-accent-bull' : 'text-accent-bear'}"
+                  title="Current cumulative net (wins minus losses since {firstDay}).">
+              {latest >= 0 ? '+' : ''}{latest}
+            </span>
           </span>
         </div>
-        <div class="flex items-end gap-0.5 h-16">
-          {#each summary.equity_curve as d}
-            {@const h = eqRange > 0 ? Math.max(2, ((d.cumulative_net - eqMin) / eqRange) * 100) : 2}
-            <div class="flex-1 flex flex-col items-stretch" title={`${d.day} — day: ${d.wins}W / ${d.losses}L (net ${d.net >= 0 ? '+' : ''}${d.net}) · cumulative ${d.cumulative_net >= 0 ? '+' : ''}${d.cumulative_net}`}>
-              <div class="rounded-t {d.cumulative_net >= 0 ? 'bg-accent-bull' : 'bg-accent-bear'} opacity-80" style="height: {h}%; min-height: 2px;"></div>
-            </div>
-          {/each}
+        <!-- Chart body: zero baseline in the middle-ish, bars stretch up (bull)
+             or down (bear) from that line. -->
+        <div class="relative h-20">
+          <!-- Zero line -->
+          <div class="absolute inset-x-0 border-t border-ink-dim/50"
+               style="top: {zeroTop}%"
+               title="Zero line (breakeven — cumulative wins equal cumulative losses)"></div>
+          <div class="absolute inset-0 flex items-stretch gap-0.5">
+            {#each curve as d}
+              {@const v = d.cumulative_net}
+              {@const barPct = eqRange > 0 ? (Math.abs(v) / eqRange) * 100 : 0}
+              {@const barH = Math.max(1, barPct)}
+              <div class="flex-1 relative cursor-help"
+                   title={`${d.day}\nday: ${d.wins}W / ${d.losses}L (net ${d.net >= 0 ? '+' : ''}${d.net})\ncumulative: ${v >= 0 ? '+' : ''}${v}`}>
+                {#if v >= 0}
+                  <div class="absolute inset-x-0 {v > 0 ? 'bg-accent-bull hover:opacity-100 opacity-80' : 'bg-ink-dim/30'} rounded-t"
+                       style="top: {zeroTop - barH}%; height: {barH}%;"></div>
+                {:else}
+                  <div class="absolute inset-x-0 bg-accent-bear hover:opacity-100 opacity-80 rounded-b"
+                       style="top: {zeroTop}%; height: {barH}%;"></div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </div>
+        <!-- Date range strip -->
+        <div class="flex justify-between mt-1 text-[9px] text-ink-dim num">
+          <span title="First day in range">{firstDay}</span>
+          <span title="Last day in range">{lastDay}</span>
         </div>
       </section>
     {/if}
