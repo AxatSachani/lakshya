@@ -205,92 +205,80 @@
           </tr>
 
           {#if isOpen}
-            <tr class="bg-bg-800/40">
-              <td colspan="13" class="px-4 py-3">
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-[11px]">
-                  <!-- Column 1: spot + premium levels -->
-                  <div class="space-y-1">
-                    <div class="text-[9px] uppercase tracking-wider text-ink-dim font-medium mb-1">Levels</div>
-                    {#if i.spot != null}<div title="Underlying spot price at emit."><span class="text-ink-dim">Spot</span> <span class="num text-ink">{fmtNum(i.spot, 2)}</span></div>{/if}
-                    {#if i.stop != null}
-                      <div title="Spot-level stop — hit this and the setup is invalidated."><span class="text-ink-dim">Spot stop</span> <span class="num text-ink">{fmtNum(i.stop, 2)}</span> {#if i.risk_points != null}<span class="text-[9px] text-ink-dim">({fmtNum(i.risk_points, 1)} pts)</span>{/if}</div>
-                    {/if}
-                    {#if i.enrichment?.premium?.entry != null}<div title="Entry premium — expected option price at entry."><span class="text-ink-dim">Entry ₹</span> <span class="num text-ink">₹{fmtNum(i.enrichment.premium.entry, 2)}</span></div>{/if}
-                    {#if i.enrichment?.premium?.stop != null}<div title="Stop premium — exit at this option price if hit."><span class="text-ink-dim">Stop ₹</span> <span class="num text-accent-bear/80">₹{fmtNum(i.enrichment.premium.stop, 2)}</span></div>{/if}
-                    {#if i.enrichment?.premium?.target_1 != null}<div title="T1 premium — first profit target."><span class="text-ink-dim">T1 ₹</span> <span class="num text-accent-bull/80">₹{fmtNum(i.enrichment.premium.target_1, 2)}</span> {#if i.enrichment.premium.pct_t1 != null}<span class="text-[9px] text-accent-bull/60">+{i.enrichment.premium.pct_t1}%</span>{/if}</div>{/if}
-                    {#if i.enrichment?.premium?.target_2 != null}<div title="T2 premium — extended profit target."><span class="text-ink-dim">T2 ₹</span> <span class="num text-accent-bull/80">₹{fmtNum(i.enrichment.premium.target_2, 2)}</span> {#if i.enrichment.premium.pct_t2 != null}<span class="text-[9px] text-accent-bull/60">+{i.enrichment.premium.pct_t2}%</span>{/if}</div>{/if}
-                  </div>
-
-                  <!-- Column 2: greeks + IV + max pain + PCR -->
-                  <div class="space-y-1">
-                    <div class="text-[9px] uppercase tracking-wider text-ink-dim font-medium mb-1">Greeks &amp; regime</div>
-                    {#if i.delta != null}<div title="Delta — premium sensitivity to a 1-point spot move."><span class="text-ink-dim">Δ</span> <span class="num text-ink">{i.delta.toFixed(2)}</span></div>{/if}
-                    {#if i.theta != null}<div title="Theta — daily premium decay in ₹."><span class="text-ink-dim">θ</span> <span class="num text-ink">{i.theta.toFixed(1)}</span></div>{/if}
-                    {#if i.iv != null}<div title="Leg IV at emit + ATM IV regime."><span class="text-ink-dim">IV</span> <span class="num text-ink">{i.iv.toFixed(1)}</span> <span class="text-[9px] text-ink-dim">({i.iv_regime ?? '—'})</span></div>{/if}
-                    {#if i.max_pain != null}<div title="Max Pain strike + directional bias."><span class="text-ink-dim">Max Pain</span> <span class="num text-ink">{i.max_pain}</span> <span class="text-[9px] text-ink-dim">({i.max_pain_bias ?? '—'})</span></div>{/if}
-                    {#if i.pcr != null}<div title="Put-Call ratio at emit."><span class="text-ink-dim">PCR</span> <span class="num text-ink">{i.pcr.toFixed(2)}</span></div>{/if}
-                    {#if i.confidence}<div title="Confidence tier assigned at emit."><span class="text-ink-dim">Conf</span> <span class="text-ink">{i.confidence}</span></div>{/if}
-                    {#if i.engine_version}<div title="Which engine emitted this idea."><span class="text-ink-dim">Engine</span> <span class="font-mono text-ink">{i.engine_version}</span></div>{/if}
-                  </div>
-
-                  <!-- Column 3: excursion / auto-label KPIs -->
-                  <div class="space-y-1">
-                    <div class="text-[9px] uppercase tracking-wider text-ink-dim font-medium mb-1">Excursion</div>
-                    {#if i.auto_label_max_favor_pct != null}<div title="Max Favorable Excursion — peak return before terminal."><span class="text-ink-dim">MFE</span> <span class="num text-accent-bull">{i.auto_label_max_favor_pct >= 0 ? '+' : ''}{i.auto_label_max_favor_pct.toFixed(1)}%</span> {#if i.auto_label_bars_to_mfe != null}<span class="text-[9px] text-ink-dim">@ {i.auto_label_bars_to_mfe}m</span>{/if}</div>{/if}
-                    {#if i.auto_label_max_adverse_pct != null}<div title="Max Adverse Excursion — deepest drawdown before terminal."><span class="text-ink-dim">MAE</span> <span class="num text-accent-bear">{i.auto_label_max_adverse_pct.toFixed(1)}%</span> {#if i.auto_label_bars_to_mae != null}<span class="text-[9px] text-ink-dim">@ {i.auto_label_bars_to_mae}m</span>{/if}</div>{/if}
-                    {#if i.auto_label_bars_to_outcome != null}<div title="Minutes from entry to terminal outcome."><span class="text-ink-dim">Bars→outcome</span> <span class="num text-ink">{i.auto_label_bars_to_outcome}m</span></div>{/if}
-                    {#if i.auto_label_trail_status}<div title="What a 5m EMA21 trail-stop would have done."><span class="text-ink-dim">Trail</span> <span class="text-ink">{i.auto_label_trail_status}</span></div>{/if}
-                    {#if i.auto_label_sl_cause}<div title="Why the auto-labeler thinks this SL trade died."><span class="text-ink-dim">SL cause</span> <span class="text-accent-warn/90">{i.auto_label_sl_cause}</span></div>{/if}
-                  </div>
-
-                  <!-- Column 4: timestamps -->
-                  <div class="space-y-1">
-                    <div class="text-[9px] uppercase tracking-wider text-ink-dim font-medium mb-1">Timeline (IST)</div>
-                    {#if i.created_at}<div><span class="text-ink-dim">Created</span> <span class="text-ink">{new Date(i.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
-                    {#if i.followed_at}<div><span class="text-ink-dim">Followed</span> <span class="text-accent-info">{new Date(i.followed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
-                    {#if i.hit_t1_at}<div><span class="text-ink-dim">Hit T1</span> <span class="text-accent-bull">{new Date(i.hit_t1_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
-                    {#if i.hit_t2_at}<div><span class="text-ink-dim">Hit T2</span> <span class="text-accent-bull">{new Date(i.hit_t2_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
-                    {#if i.hit_stop_at}<div><span class="text-ink-dim">Hit Stop</span> <span class="text-accent-bear">{new Date(i.hit_stop_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
-                    {#if i.dismissed_at}<div><span class="text-ink-dim">Dismissed</span> <span class="text-ink-muted">{new Date(i.dismissed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
-                    {#if i.auto_label_run_at}<div><span class="text-ink-dim">Auto-label run</span> <span class="text-ink">{new Date(i.auto_label_run_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span></div>{/if}
-                  </div>
+            <tr class="expand-row">
+              <td colspan="13">
+                <!-- Legacy .detail-grid: labels bold-uppercase above values, auto-fit columns -->
+                <div class="detail-grid">
+                  <div><b>Spot / Stop / Risk</b> {i.spot != null ? fmtNum(i.spot, 2) : '—'} · {i.stop != null ? fmtNum(i.stop, 2) : '—'} {#if i.risk_points != null}({fmtNum(i.risk_points, 1)} pts){/if}</div>
+                  <div><b>Entry premium</b> ₹{i.enrichment?.premium?.entry != null ? fmtNum(i.enrichment.premium.entry, 2) : (i.premium_at_emit != null ? fmtNum(i.premium_at_emit, 2) : '—')}</div>
+                  <div><b>T1 premium</b> {#if i.enrichment?.premium?.target_1 != null}₹{fmtNum(i.enrichment.premium.target_1, 2)} {#if i.enrichment.premium.pct_t1 != null}<span class="up">+{i.enrichment.premium.pct_t1}%</span>{/if}{:else}—{/if}</div>
+                  <div><b>T2 premium</b> {#if i.enrichment?.premium?.target_2 != null}₹{fmtNum(i.enrichment.premium.target_2, 2)} {#if i.enrichment.premium.pct_t2 != null}<span class="up">+{i.enrichment.premium.pct_t2}%</span>{/if}{:else}—{/if}</div>
+                  <div><b>Stop premium</b> {i.enrichment?.premium?.stop != null ? '₹' + fmtNum(i.enrichment.premium.stop, 2) : '—'}</div>
+                  <div><b>Δ · θ · IV</b> {i.delta != null ? i.delta.toFixed(2) : '—'} · {i.theta != null ? i.theta.toFixed(1) : '—'} · {i.iv != null ? i.iv.toFixed(1) : '—'}</div>
+                  <div><b>IV regime · Max Pain</b> {i.iv_regime || '—'} · {i.max_pain || '—'} {#if i.max_pain_bias}<span class="dim">({i.max_pain_bias})</span>{/if}</div>
+                  <div><b>PCR</b> {i.pcr != null ? i.pcr.toFixed(2) : '—'}</div>
+                  <div><b>Confidence</b> {i.confidence || '—'}</div>
+                  {#if i.engine_version}<div><b>Engine</b> <span class="mono">{i.engine_version}</span></div>{/if}
+                  {#if i.created_at}<div><b>Created</b> {new Date(i.created_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>{/if}
+                  {#if i.followed_at}<div><b>Followed at</b> {new Date(i.followed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>{/if}
+                  {#if i.hit_t1_at}<div><b>Hit T1 at</b> {new Date(i.hit_t1_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>{/if}
+                  {#if i.hit_t2_at}<div><b>Hit T2 at</b> {new Date(i.hit_t2_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>{/if}
+                  {#if i.hit_stop_at}<div><b>Hit Stop at</b> {new Date(i.hit_stop_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>{/if}
+                  {#if i.dismissed_at}<div><b>Dismissed at</b> {new Date(i.dismissed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>{/if}
                 </div>
 
-                {#if i.reasoning?.length || i.warnings?.length}
-                  <div class="mt-3 pt-2 border-t border-line/40 grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {#if i.reasoning?.length}
-                      <div>
-                        <div class="text-[9px] uppercase tracking-wider text-ink-dim mb-1 font-medium">Thesis</div>
-                        <ul class="space-y-0.5 pl-3 list-disc marker:text-ink-dim">
-                          {#each i.reasoning as r}<li class="text-ink">{r}</li>{/each}
-                        </ul>
-                      </div>
-                    {/if}
-                    {#if i.warnings?.length}
-                      <div>
-                        <div class="text-[9px] uppercase tracking-wider text-accent-warn mb-1 font-medium">Warnings</div>
-                        <ul class="space-y-0.5 pl-3 list-disc marker:text-accent-warn/60">
-                          {#each i.warnings as w}<li class="text-ink">{w}</li>{/each}
-                        </ul>
-                      </div>
-                    {/if}
+                {#if i.reasoning?.length}
+                  <ul class="reasoning">
+                    {#each i.reasoning as r}<li>{r}</li>{/each}
+                  </ul>
+                {/if}
+
+                {#if i.warnings?.length}
+                  <div class="warnings">
+                    <div class="w-head">Warnings</div>
+                    <ul>{#each i.warnings as w}<li>{w}</li>{/each}</ul>
                   </div>
                 {/if}
 
-                {#if i.auto_label_trace?.summary}
-                  <div class="mt-3 pt-2 border-t border-line/40">
-                    <div class="text-[9px] uppercase tracking-wider text-ink-dim mb-1 font-medium">Auto-label narrative</div>
-                    <div class="text-ink text-[11px] leading-relaxed">{i.auto_label_trace.summary}</div>
+                <!-- Auto-label block (legacy visual) -->
+                {#if i.auto_label_run_at || i.auto_label_error}
+                  <div class="auto-label-block">
+                    <div class="al-head">
+                      <span class="al-tag">🤖 Auto-label · run {new Date(i.auto_label_run_at || Date.now()).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}</span>
+                      {#if i.auto_label_error}
+                        <span class="badge auto_hit_sl">error</span>
+                      {:else if i.auto_label_status}
+                        <span class="badge auto_{i.auto_label_status}">{i.auto_label_status.replace('_', ' ')}</span>
+                      {/if}
+                    </div>
+                    {#if i.auto_label_error}
+                      <div class="al-err">{i.auto_label_error}</div>
+                    {:else if i.auto_label_trace?.summary}
+                      <div class="al-body">{i.auto_label_trace.summary}</div>
+                    {/if}
+                    {#if i.auto_label_max_favor_pct != null || i.auto_label_max_adverse_pct != null}
+                      <div class="al-meta">
+                        {#if i.auto_label_max_favor_pct != null}<span>MFE <b class="up">+{i.auto_label_max_favor_pct.toFixed(1)}%</b>{#if i.auto_label_bars_to_mfe != null}<span class="dim"> @ {i.auto_label_bars_to_mfe}m</span>{/if}</span>{/if}
+                        {#if i.auto_label_max_adverse_pct != null}<span>MAE <b class="down">{i.auto_label_max_adverse_pct.toFixed(1)}%</b>{#if i.auto_label_bars_to_mae != null}<span class="dim"> @ {i.auto_label_bars_to_mae}m</span>{/if}</span>{/if}
+                        {#if i.auto_label_bars_to_outcome != null}<span>Bars→outcome <b>{i.auto_label_bars_to_outcome}m</b></span>{/if}
+                        {#if i.auto_label_trail_status}<span>Trail <b>{i.auto_label_trail_status}</b>{#if i.auto_label_trail_price != null}<span class="dim"> @ ₹{i.auto_label_trail_price.toFixed(1)}</span>{/if}</span>{/if}
+                        {#if i.auto_label_sl_cause}<span>SL cause <b class="warn">{i.auto_label_sl_cause}</b></span>{/if}
+                      </div>
+                    {/if}
+                    {#if i.auto_label_near_miss}
+                      <div class="near-miss-banner"><b>Near miss:</b> came within 2% of {i.auto_label_status === 'hit_sl' ? 'T1' : 'T2'} before {i.auto_label_status === 'hit_sl' ? 'reversing to SL' : 'terminal'}.</div>
+                    {/if}
                   </div>
                 {/if}
 
                 {#if i.invalidation}
-                  <div class="mt-2 text-[10px] text-ink-muted italic"
-                       title="Structural condition that invalidates the setup.">Invalidation: {i.invalidation}</div>
+                  <div class="invalidation" title="Structural condition that invalidates the setup. If it fires before SL, the labeler tags SL as 'thesis_invalidated_pre_sl'.">
+                    <b>Invalidation:</b> {i.invalidation}
+                  </div>
                 {/if}
 
                 <!-- Action bar -->
-                <div class="mt-3 pt-2 border-t border-line/40">
+                <div class="actions-wrap">
                   <IdeaActions idea={i} onChanged={onChanged} />
                 </div>
               </td>
@@ -301,3 +289,170 @@
     </table>
   </div>
 </div>
+
+<style>
+  /* Legacy /history.html expanded-row visuals — ported verbatim so the
+     expanded row looks/feels the same as the old page. Scoped to this
+     component. */
+  tr.expand-row td {
+    background: #0a0d12;
+    padding: 16px;
+    border-top: none;
+  }
+  .detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px 24px;
+    margin-bottom: 12px;
+    font: 12px ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  .detail-grid > div {
+    font-size: 11px;
+    color: #c9d1d9;
+    font-variant-numeric: tabular-nums;
+  }
+  .detail-grid b {
+    display: block;
+    font-size: 9px;
+    color: #8b949e;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 2px;
+  }
+  .detail-grid .up   { color: #14d68a; font-weight: 600; }
+  .detail-grid .down { color: #f85149; font-weight: 600; }
+  .detail-grid .dim  { color: #8b949e; font-size: 10px; }
+  .detail-grid .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+
+  .reasoning {
+    padding-left: 16px;
+    margin: 8px 0;
+    color: #8b949e;
+    font: 12px ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  .reasoning li {
+    margin-bottom: 3px;
+    font-size: 10.5px;
+    color: #c9d1d9;
+  }
+
+  .warnings {
+    margin: 8px 0;
+    padding: 8px 12px;
+    background: rgba(255, 181, 71, 0.06);
+    border-left: 3px solid #ffb547;
+    border-radius: 4px;
+    font: 12px ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  .warnings .w-head {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #ffb547;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .warnings ul { padding-left: 18px; }
+  .warnings li { font-size: 10.5px; color: #c9d1d9; margin-bottom: 2px; }
+
+  /* Auto-label block (legacy) */
+  .auto-label-block {
+    background: rgba(88, 166, 255, 0.05);
+    border: 1px solid rgba(88, 166, 255, 0.18);
+    border-radius: 5px;
+    padding: 10px 12px;
+    margin: 10px 0;
+    font: 12px ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  .auto-label-block .al-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 10px;
+    color: #8b949e;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+  }
+  .auto-label-block .al-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .auto-label-block .al-body {
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: #c9d1d9;
+    font-variant-numeric: tabular-nums;
+  }
+  .auto-label-block .al-err {
+    color: #f85149;
+    font-size: 11px;
+  }
+  .auto-label-block .al-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 10px;
+    color: #8b949e;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed #30363d;
+  }
+  .auto-label-block .al-meta span b { color: #c9d1d9; font-weight: 600; }
+  .auto-label-block .al-meta .up    { color: #14d68a; }
+  .auto-label-block .al-meta .down  { color: #f85149; }
+  .auto-label-block .al-meta .warn  { color: #ffb547; }
+  .auto-label-block .al-meta .dim   { color: #8b949e; font-weight: 400; }
+
+  .badge {
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 9.5px;
+    font-weight: 600;
+    text-transform: capitalize;
+  }
+  .badge.auto_hit_t1 { background: rgba(20, 214, 138, 0.15); color: #14d68a; }
+  .badge.auto_hit_t2 { background: rgba(20, 214, 138, 0.25); color: #14d68a; }
+  .badge.auto_hit_sl { background: rgba(248, 81, 73, 0.15); color: #f85149; }
+  .badge.auto_expired,
+  .badge.auto_never_triggered { background: rgba(139, 148, 158, 0.15); color: #8b949e; }
+
+  .near-miss-banner {
+    background: rgba(255, 181, 71, 0.10);
+    border-left: 3px solid #ffb547;
+    padding: 6px 10px;
+    border-radius: 4px;
+    font-size: 11px;
+    margin: 6px 0 0;
+    color: #ffb547;
+    font: 12px ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  .near-miss-banner b { color: #ffb547; }
+
+  .invalidation {
+    margin: 8px 0 0;
+    padding: 6px 10px;
+    background: rgba(139, 148, 158, 0.06);
+    border-left: 2px solid #30363d;
+    border-radius: 3px;
+    font-size: 10px;
+    color: #8b949e;
+    font-style: italic;
+    font: 12px ui-monospace, 'SF Mono', Menlo, monospace;
+  }
+  .invalidation b { color: #c9d1d9; font-style: normal; font-weight: 600; }
+
+  .actions-wrap {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px dashed #30363d;
+  }
+
+  /* Expanded row highlight — matches legacy .expanded first-cell accent */
+  tbody tr[data-open] td:first-child {
+    border-left: 2px solid #58a6ff;
+    padding-left: 8px;
+  }
+</style>
