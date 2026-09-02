@@ -6,6 +6,7 @@
   import { visibleInterval } from '$lib/stores/pageVisible';
   import { optionTicks, type OptionTick } from '$lib/stores/feed';
   import type { ChainResp } from '$lib/api/types';
+  import Skeleton from './Skeleton.svelte';
 
   let { underlying }: { underlying: string } = $props();
 
@@ -103,7 +104,9 @@
   {#if err}
     <div class="p-4 text-[11px] text-accent-bear">{err}</div>
   {:else if !data}
-    <div class="p-4 text-xs text-ink-dim">loading…</div>
+    <div class="p-3">
+      <Skeleton variant="table" rows={12} cols={9} />
+    </div>
   {:else}
     <div class="overflow-x-auto">
       <table class="w-full text-[11px]">

@@ -1,9 +1,20 @@
 <script lang="ts">
   import { fmtNum } from '$lib/format';
   import type { Idea } from '$lib/api/types';
+  import { t2ReachedAfterT1 } from '$lib/api/idea_helpers';
   import IdeaActions from './IdeaActions.svelte';
+  import PlaceTradeButton from './PlaceTradeButton.svelte';
 
-  let { idea, onChanged }: { idea: Idea; onChanged?: (updated: Idea) => void } = $props();
+  // `showAutoTradeButton` defaults to false — only the dashboard's open-ideas
+  // list (IdeasTab.svelte) opts in. History-tab grid view leaves it off so
+  // there's no "place trade" affordance on closed / dismissed ideas.
+  let {
+    idea, onChanged, showAutoTradeButton = false,
+  }: {
+    idea: Idea;
+    onChanged?: (updated: Idea) => void;
+    showAutoTradeButton?: boolean;
+  } = $props();
 
   let expanded = $state(false);
 
@@ -64,6 +75,10 @@
   let mfePct = $derived(idea.auto_label_max_favor_pct ?? null);
   let maePct = $derived(idea.auto_label_max_adverse_pct ?? null);
   let nearMiss = $derived(!!idea.auto_label_near_miss);
+  // "T2 reached" — hit_t1 label but price actually pushed past T2 later.
+  // The labeler seals at first terminal touch and never upgrades; we show
+  // the flag so a scale-out trader can see the second leg would have paid.
+  let t2Reached = $derived(t2ReachedAfterT1(idea));
 
   // Border tone based on outcome
   let border = $derived.by(() => {
@@ -88,7 +103,12 @@
       </span>
     {/if}
     <span class="text-[10px] text-ink-dim">{fmtIST(idea.created_at)}</span>
-    <span class="text-[9px] uppercase px-1.5 py-0.5 rounded ml-auto {statusMeta.cls}">{statusMeta.txt}</span>
+    <div class="ml-auto flex items-center gap-1.5">
+      {#if showAutoTradeButton && (idea.status === 'open' || idea.status === 'followed')}
+        <PlaceTradeButton {idea} size="sm" />
+      {/if}
+      <span class="text-[9px] uppercase px-1.5 py-0.5 rounded {statusMeta.cls}">{statusMeta.txt}</span>
+    </div>
   </div>
 
   <!-- Compact stats -->
@@ -119,6 +139,12 @@
   {#if autoMeta}
     <div class="px-3 py-1 border-t border-line/40 flex items-center gap-2 text-[10px]">
       <span class="{autoMeta.cls} font-medium">{autoMeta.txt}</span>
+      {#if t2Reached.reached}
+        <span class="text-[9px] uppercase px-1 py-0.5 rounded bg-accent-bull/20 text-accent-bull font-semibold tracking-wide"
+              title={`Price actually stretched past T2 by ${t2Reached.overshoot_pct?.toFixed(1)}% after T1 sealed. The auto-labeler doesn't upgrade the outcome, but a scale-out plan holding half to T2 would have paid.`}>
+          ✓ T2 reached (+{t2Reached.overshoot_pct?.toFixed(1)}%)
+        </span>
+      {/if}
       {#if nearMiss}
         <span class="text-accent-warn text-[9px] uppercase">near miss</span>
       {/if}

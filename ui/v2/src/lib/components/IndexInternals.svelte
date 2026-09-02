@@ -6,6 +6,7 @@
   import DivergenceWatch from './DivergenceWatch.svelte';
   import CapTierBreadth from './CapTierBreadth.svelte';
   import TurnoverLeaders from './TurnoverLeaders.svelte';
+  import Skeleton from './Skeleton.svelte';
 
   let { underlying }: { underlying: Underlying } = $props();
 
@@ -160,7 +161,7 @@
       {/if}
     </div>
     {#if !stocks.length}
-      <div class="text-xs text-ink-dim">loading…</div>
+      <div class="space-y-2"><Skeleton lines={3} h="14px" /><Skeleton variant="table" rows={6} cols={4} /></div>
     {:else}
       {@const maxCount = Math.max(1, ...distribution.map(d => d.count))}
       <div class="space-y-1">

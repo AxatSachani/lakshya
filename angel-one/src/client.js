@@ -206,3 +206,76 @@ export async function getHolding() {
   const r = await _post('/rest/secure/angelbroking/portfolio/v1/getHolding', {});
   return r?.data ?? [];
 }
+
+// Place a new order. Returns { script, orderid, uniqueorderid } on success;
+// throws on Angel error. Caller is responsible for translating our internal
+// side (CE_buy/PE_buy) to Angel's transactiontype (BUY/SELL) — we're always
+// BUYing premium for long options, so both trade_types → BUY.
+//
+// For F&O intraday, producttype='INTRADAY' (MIS). Duration='DAY' means the
+// order lives until end-of-session unless filled/cancelled.
+//
+// Order types Angel accepts: MARKET / LIMIT / STOPLOSS_LIMIT / STOPLOSS_MARKET
+// For LIMIT, `price` is required (string). For SL variants, `triggerprice`
+// is required plus (for STOPLOSS_LIMIT) a `price` for the limit leg.
+export async function placeOrder(opts) {
+  const {
+    variety = 'NORMAL',
+    tradingsymbol, symboltoken,
+    transactiontype,               // BUY | SELL
+    exchange,                       // NFO | BFO
+    ordertype,                      // MARKET | LIMIT | STOPLOSS_LIMIT | STOPLOSS_MARKET
+    producttype = 'INTRADAY',
+    duration = 'DAY',
+    price, triggerprice,
+    squareoff = '0',
+    stoploss = '0',
+    quantity,
+  } = opts;
+  const body = {
+    variety, tradingsymbol, symboltoken, transactiontype,
+    exchange, ordertype, producttype, duration,
+    price: price != null ? String(price) : '0',
+    triggerprice: triggerprice != null ? String(triggerprice) : '0',
+    squareoff: String(squareoff),
+    stoploss: String(stoploss),
+    quantity: String(quantity),
+  };
+  const r = await _post('/rest/secure/angelbroking/order/v1/placeOrder', body);
+  return r?.data ?? null;
+}
+
+// Today's order book — every order regardless of status. Includes:
+//   orderid, status (open|complete|rejected|cancelled|trigger pending|...),
+//   filledshares, averageprice, unfilledshares, cancelsize, rejectionreason,
+//   ordertype, producttype, symbol, transactiontype, exchange, ...
+export async function getOrderBook() {
+  const r = await _post('/rest/secure/angelbroking/order/v1/getOrderBook', {});
+  return r?.data ?? [];
+}
+
+// Account RMS (Risk Management System) — cash, margin, M2M breakdown.
+// This endpoint is GET (POST is rejected by Angel's WAF), so we bypass the
+// _post helper and use axios directly with the same auth+retry semantics.
+// SmartAPI returns everything as string; caller should Number() what it needs.
+// Fields of interest: availablecash, net, m2mrealized, m2munrealized,
+// availablelimitmargin, utiliseddebits.
+export async function getRms() {
+  const session = await login();
+  const url = `${BASE}/rest/secure/angelbroking/user/v1/getRMS`;
+  try {
+    const r = await axios.get(url, { headers: authHeaders(session), timeout: 15000 });
+    const code = _angelErrorCode(r.data);
+    if (code && (SOFT_AUTH_CODES.has(code) || HARD_AUTH_CODES.has(code))) {
+      // Re-auth once and retry.
+      if (HARD_AUTH_CODES.has(code)) { clearSession(); await login({ force: true }); }
+      else { try { await refresh(session); } catch { await login({ force: true }); } }
+      const s2 = await login();
+      const r2 = await axios.get(url, { headers: authHeaders(s2), timeout: 15000 });
+      return r2.data?.data ?? null;
+    }
+    return r.data?.data ?? null;
+  } catch (e) {
+    throw new Error(`GET getRMS failed: ${e.response?.status || 'n/a'} ${e.message}`);
+  }
+}

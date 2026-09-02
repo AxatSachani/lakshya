@@ -4,6 +4,7 @@
   import { fmtNum, fmtPct } from '$lib/format';
   import { squarify, type Tile } from '$lib/treemap';
   import type { Stock } from '$lib/api/types';
+  import Skeleton from './Skeleton.svelte';
 
   let { underlying }: { underlying: string } = $props();
 
@@ -177,7 +178,7 @@
   {#if err}
     <div class="p-4 text-[11px] text-accent-bear">{err}</div>
   {:else if !stocks.length}
-    <div class="p-4 text-xs text-ink-dim">loading…</div>
+    <div class="p-4"><Skeleton variant="card" h="400px" /></div>
   {:else}
     <div bind:this={host} class="relative" style="height:{height}px;">
       <!-- Sector headers (drawn behind tiles) -->

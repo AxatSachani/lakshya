@@ -4,6 +4,7 @@
   import { spots } from '$lib/stores/feed';
   import { visibleInterval } from '$lib/stores/pageVisible';
   import type { ChainResp, Underlying } from '$lib/api/types';
+  import Skeleton from './Skeleton.svelte';
 
   let { underlying }: { underlying: Underlying } = $props();
 
@@ -107,7 +108,7 @@
   {#if err}
     <div class="p-3 text-[11px] text-accent-bear">{err}</div>
   {:else if !data || !landscape.length}
-    <div class="p-3 text-xs text-ink-dim">loading…</div>
+    <div class="p-3 space-y-2"><Skeleton h="14px" w="40%" /><Skeleton variant="card" h="180px" /></div>
   {:else}
     <div class="px-3 py-2">
       <div class="grid grid-cols-[60px_1fr_72px] text-[9px] uppercase tracking-wider text-ink-dim mb-1.5">

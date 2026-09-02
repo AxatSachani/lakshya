@@ -210,7 +210,7 @@
   {#if filtered.length > 0}
     <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
       {#each filtered as idea (idea.id)}
-        <IdeaTile {idea} />
+        <IdeaTile {idea} showAutoTradeButton={true} />
       {/each}
     </div>
   {:else}

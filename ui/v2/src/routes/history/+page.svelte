@@ -959,15 +959,31 @@ Expiry days carry gamma-pin risk — engine emits more but WR often dips because
                       <span class="text-[9px] font-normal ml-0.5">+{hitT2 ? r.premium.pct_t2 : r.premium.pct_t1}%</span>
                     </div>
                   </div>
-                  <div title={hitT2 ? 'Both targets were hit — this shows T1 as a reference.' : 'Trade stopped booking at T1. If held to T2 the payout would have been this (would-have-been).'}>
-                    <div class="text-[9px] uppercase text-ink-dim">{hitT2 ? 'T1' : 'T2 (miss)'}</div>
-                    <div class="num text-accent-bull/40 font-medium">
-                      ₹{hitT2 ? r.premium.target_1 : r.premium.target_2}
-                      {#if (hitT2 ? r.premium.pct_t1 : r.premium.pct_t2) != null}
-                        <span class="text-[9px] font-normal ml-0.5">+{hitT2 ? r.premium.pct_t1 : r.premium.pct_t2}%</span>
-                      {/if}
+                  {#if hitT2}
+                    <div title="Both targets hit — showing T1 as a reference.">
+                      <div class="text-[9px] uppercase text-ink-dim">T1</div>
+                      <div class="num text-accent-bull/40 font-medium">
+                        ₹{r.premium.target_1}
+                        {#if r.premium.pct_t1 != null}<span class="text-[9px] font-normal ml-0.5">+{r.premium.pct_t1}%</span>{/if}
+                      </div>
                     </div>
-                  </div>
+                  {:else if r.t2_reached}
+                    <div title={`Auto-label sealed at T1 (its convention), but price actually stretched past T2 by ${r.t2_overshoot_pct?.toFixed(1)}% (peak ₹${r.peak_after_t1}). A scale-out plan holding half to T2 would have collected the full T2 payout.`}>
+                      <div class="text-[9px] uppercase text-accent-bull font-semibold">✓ T2 reached</div>
+                      <div class="num text-accent-bull font-semibold">
+                        ₹{r.premium.target_2}
+                        {#if r.premium.pct_t2 != null}<span class="text-[9px] font-normal ml-0.5">+{r.premium.pct_t2}%</span>{/if}
+                      </div>
+                    </div>
+                  {:else}
+                    <div title="Trade stopped booking at T1. If held to T2 the payout would have been this (would-have-been).">
+                      <div class="text-[9px] uppercase text-ink-dim">T2 (miss)</div>
+                      <div class="num text-accent-bull/40 font-medium">
+                        ₹{r.premium.target_2}
+                        {#if r.premium.pct_t2 != null}<span class="text-[9px] font-normal ml-0.5">+{r.premium.pct_t2}%</span>{/if}
+                      </div>
+                    </div>
+                  {/if}
                   <div title="Peak premium and the point-in-time it was reached from entry.">
                     <div class="text-[9px] uppercase text-ink-dim">Peak</div>
                     <div class="num text-accent-bull font-semibold">

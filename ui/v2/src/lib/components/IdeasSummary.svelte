@@ -6,6 +6,7 @@
   import { legSymbolToUrlSym } from '$lib/api/idea_helpers';
   import RefreshTimer from './RefreshTimer.svelte';
   import NotificationGear from './NotificationGear.svelte';
+  import PlaceTradeButton from './PlaceTradeButton.svelte';
   import { marketStatus } from '$lib/stores/marketHours';
   import type { Idea } from '$lib/api/types';
 
@@ -371,6 +372,11 @@
 
             <!-- Send to Telegram button: clear text + dynamic state -->
             <div class="ml-auto flex items-center gap-1.5">
+              <!-- ⚡ Place trade button (only for open + followed ideas; auto-hidden
+                   when the auto-trade config disables the symbol / master). -->
+              {#if idea.status === 'open' || idea.status === 'followed'}
+                <PlaceTradeButton {idea} size="md" />
+              {/if}
               <button
                 class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors disabled:opacity-50
                   ${sentCount > 0

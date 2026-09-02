@@ -10,7 +10,11 @@
 
   import type { Idea } from '$lib/api/types';
   import { fmtNum } from '$lib/format';
+  import { t2ReachedAfterT1 } from '$lib/api/idea_helpers';
   import IdeaActions from '../IdeaActions.svelte';
+  // History tab intentionally does NOT show the Place-trade button — that
+  // action belongs only on the dashboard's open-ideas list where the trade
+  // is actionable. (User request 2026-08-12.)
 
   let { ideas, onChanged }: { ideas: Idea[]; onChanged?: (updated: Idea) => void } = $props();
 
@@ -124,6 +128,7 @@
           {@const leg = prettyLeg(i)}
           {@const pl = realizedPL(i)}
           {@const auto = autoLabelPill(i.auto_label_status)}
+          {@const t2r = t2ReachedAfterT1(i)}
           {@const isOpen = expanded.has(i.id)}
           {@const notesPreview = i.notes ? (i.notes.length > 22 ? i.notes.slice(0, 22) + '…' : i.notes) : '—'}
           <tr class="border-t border-line/20 hover:bg-bg-700/30 cursor-pointer transition-colors"
@@ -188,6 +193,12 @@
                     <span class="text-ink-dim">(peaked +{i.auto_label_max_favor_pct.toFixed(0)}%)</span>
                   {/if}
                   {#if i.auto_label_near_miss}<span class="text-accent-warn ml-0.5">⚡</span>{/if}
+                </span>
+              {/if}
+              {#if t2r.reached}
+                <span class="text-[9px] uppercase px-1 py-0.5 rounded bg-accent-bull/20 text-accent-bull font-semibold tracking-wide ml-1"
+                      title={`Price stretched past T2 by ${t2r.overshoot_pct?.toFixed(1)}% after T1 sealed. Scale-out to T2 would have paid.`}>
+                  ✓ T2 reached
                 </span>
               {/if}
             </td>

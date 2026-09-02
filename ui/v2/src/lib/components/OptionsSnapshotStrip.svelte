@@ -4,6 +4,7 @@
   import { spots } from '$lib/stores/feed';
   import { fmtNum } from '$lib/format';
   import type { ChainResp, Underlying } from '$lib/api/types';
+  import Skeleton from './Skeleton.svelte';
 
   let { underlying }: { underlying: Underlying } = $props();
 
@@ -110,7 +111,12 @@
   {#if err}
     <div class="p-3 text-[11px] text-accent-bear">{err}</div>
   {:else if !data}
-    <div class="p-3 text-xs text-ink-dim">loading…</div>
+    <div class="p-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <Skeleton variant="card" h="52px" />
+      <Skeleton variant="card" h="52px" />
+      <Skeleton variant="card" h="52px" />
+      <Skeleton variant="card" h="52px" />
+    </div>
   {:else}
     <div class="grid grid-cols-2">
       <!-- MAX PAIN -->

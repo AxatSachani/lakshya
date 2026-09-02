@@ -99,7 +99,7 @@ fi
 if [ -f "$PROJECT_ROOT/archive/.env" ]; then
   step "applying Postgres migrations"
   cd "$PROJECT_ROOT/archive"
-  for mig in scripts/migrate_existing.js scripts/migrate_telegram.js scripts/migrate_constituents.js; do
+  for mig in scripts/migrate_existing.js scripts/migrate_telegram.js scripts/migrate_constituents.js scripts/migrate_rr.js scripts/migrate_auto_trade.js scripts/migrate_auto_trade_alloc.js scripts/migrate_auto_trade_orders.js scripts/migrate_auto_trade_partial.js scripts/migrate_auto_trade_drop_fk.js; do
     if [ -f "$mig" ]; then
       node "$mig" >/dev/null 2>&1 || yellow "  (skipped: $mig — see archive/.env or DB connectivity)"
     fi

@@ -728,6 +728,15 @@ export function buildArchiveRouter() {
       const _shapeTrade = (r) => {
         const prem = r.premium || {};
         const num = (v, d = 2) => (v == null ? null : +(+v).toFixed(d));
+        // T2-reached flag for hit_t1 outcomes — the auto-labeler seals at
+        // first terminal touch so the status stays 'hit_t1', but if the
+        // trade later stretches past T2 we surface that as a UI badge so a
+        // scale-out plan's second leg is visible.
+        const postT1 = r.post_t1 || null;
+        const t2_close_distance_pct = postT1 && postT1.t2_close_distance_pct != null
+          ? +postT1.t2_close_distance_pct : null;
+        const t2_reached = r.auto_label_status === 'hit_t1'
+          && t2_close_distance_pct != null && t2_close_distance_pct <= 0;
         return {
           id: r.id, symbol: r.symbol, trade_type: r.trade_type, confidence: r.confidence,
           status: r.auto_label_status,
@@ -742,6 +751,10 @@ export function buildArchiveRouter() {
           mfe_price: num(r.mfe_price),
           mae_price: num(r.mae_price),
           sl_cause:  r.sl_cause,
+          // T2-reached-after-T1 flag (only meaningful when status === 'hit_t1').
+          t2_reached,
+          t2_overshoot_pct: t2_reached ? +(-t2_close_distance_pct).toFixed(1) : null,
+          peak_after_t1: postT1 && postT1.peak_after_t1 != null ? +postT1.peak_after_t1 : null,
           // Premium plan at emit — the levels the trader would have used
           premium: {
             entry:    num(prem.entry),
@@ -767,6 +780,7 @@ export function buildArchiveRouter() {
                auto_label_bars_to_mfe     AS bars_to_mfe,
                auto_label_bars_to_mae     AS bars_to_mae,
                enrichment->'premium'      AS premium,
+               auto_label_trace->'post_t1' AS post_t1,
                created_at
         FROM ideas ${where} ${where ? 'AND' : 'WHERE'} auto_label_status IN ('hit_t1','hit_t2')
           AND auto_label_max_favor_pct IS NOT NULL

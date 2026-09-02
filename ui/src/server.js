@@ -42,6 +42,11 @@ import {
 } from './db.js';
 import { runAutoLabel } from './auto_label.js';
 import { buildArchiveRouter } from './archive_api.js';
+import { buildRrRouter } from './rr_api.js';
+import { buildAutoTradeRouter } from './auto_trade_api.js';
+import { buildAutoTradeOrdersRouter } from './auto_trade_orders_api.js';
+import { startAutoTradeMonitor, forceTick as autoTradeForceTick } from './auto_trade_monitor.js';
+import { reconcileAutoTradePositions } from './auto_trade_notifications.js';
 import {
   sendIdeaNotification, isConfigured as isTelegramConfigured,
   sendIdeaAlert, fetchUpdates, answerCallback, editAlertOutcome,
@@ -1713,6 +1718,29 @@ app.get('/api/expiries', async (_req, res) => {
 });
 
 // Archive (Postgres-backed history & sync) — lazy-mount so dashboard works even if .env missing
+// Mount /api/archive/rr BEFORE /api/archive so the more-specific route wins.
+try {
+  app.use('/api/archive/rr', buildRrRouter());
+  console.log('[rr] mounted at /api/archive/rr');
+} catch (e) {
+  console.warn(`[rr] not mounted: ${e.message}`);
+}
+
+// Orders sub-router BEFORE the config router so /orders/* wins the match.
+try {
+  app.use('/api/archive/auto-trade/orders', buildAutoTradeOrdersRouter());
+  console.log('[auto-trade-orders] mounted at /api/archive/auto-trade/orders');
+} catch (e) {
+  console.warn(`[auto-trade-orders] not mounted: ${e.message}`);
+}
+
+try {
+  app.use('/api/archive/auto-trade', buildAutoTradeRouter());
+  console.log('[auto-trade] mounted at /api/archive/auto-trade');
+} catch (e) {
+  console.warn(`[auto-trade] not mounted: ${e.message}`);
+}
+
 try {
   app.use('/api/archive', buildArchiveRouter());
   console.log('[archive] mounted at /api/archive');
@@ -2075,6 +2103,19 @@ app.listen(PORT, async () => {
   // V3: long-poll Telegram for callback queries from alert buttons.
   // Fire-and-forget — the poll is self-recovering.
   if (isTelegramConfigured()) _runTgPoll().catch((e) => console.error('[tg-poll] crashed:', e.message));
+
+  // Auto-trade exit-management monitor (Phase 2C). Polls LTP for every open
+  // auto_trade_orders row every 15s during market hours. Fires exits when
+  // SL/T1/T2/trail conditions hit. Idempotent.
+  try { startAutoTradeMonitor(); }
+  catch (e) { console.error('[auto-trade-monitor] failed to start:', e.message); }
+
+  // Auto-trade startup reconciliation (Phase 2E). Compares our open live
+  // orders to Angel positions; marks externally-closed rows, TG-alerts on
+  // any drift. Deferred a bit so Angel client is warm.
+  setTimeout(() => {
+    reconcileAutoTradePositions().catch((e) => console.error('[auto-trade-reconcile] boot failed:', e.message));
+  }, 5000);
 
   // Auto-Telegram: if the setting is on at boot, start the idea watcher
   // immediately so ideas fire out even with no browser open.

@@ -8,6 +8,7 @@
   import ConfluenceZones from './ConfluenceZones.svelte';
   import PivotSystemsCard from './PivotSystemsCard.svelte';
   import VwapBandsCard from './VwapBandsCard.svelte';
+  import Skeleton from './Skeleton.svelte';
 
   let { underlying }: { underlying: Underlying } = $props();
 
@@ -229,7 +230,7 @@
       </div>
     </div>
     {#if ladder.length === 0}
-      <div class="text-xs text-ink-dim">loading…</div>
+      <div class="space-y-2"><Skeleton h="14px" w="60%" /><Skeleton variant="card" h="140px" /><Skeleton lines={4} h="12px" /></div>
     {:else}
       {@const max = Math.max(...ladder.map((l) => l.price))}
       {@const min = Math.min(...ladder.map((l) => l.price))}

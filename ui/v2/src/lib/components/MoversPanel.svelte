@@ -3,6 +3,7 @@
   import { market } from '$lib/api/market';
   import { fmtNum, fmtPct } from '$lib/format';
   import type { Stock, Underlying } from '$lib/api/types';
+  import Skeleton from './Skeleton.svelte';
 
   let { underlying }: { underlying: Underlying } = $props();
 
@@ -70,7 +71,7 @@
   {#if err}
     <div class="p-3 text-[11px] text-accent-bear">{err}</div>
   {:else if !stocks.length}
-    <div class="p-3 text-xs text-ink-dim">loading…</div>
+    <div class="p-3"><Skeleton lines={8} h="16px" /></div>
   {:else}
     {#snippet col(title: string, hint: string, tone: 'bull' | 'bear' | 'neutral', rows: Stock[], showPos: boolean)}
       {@const titleCls = tone === 'bull' ? 'text-accent-bull' : tone === 'bear' ? 'text-accent-bear' : 'text-ink-muted'}

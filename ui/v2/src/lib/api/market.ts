@@ -109,6 +109,11 @@ export interface TradeHighlight {
   mfe_price: number | null;                    // peak option price
   mae_price: number | null;                    // trough option price
   sl_cause: string | null;                     // noise_stop / thesis_invalidated_pre_sl / …
+  // "T2 also reached" — hit_t1 trades whose peak-after-T1 crossed T2.
+  // Sourced from auto_label_trace.post_t1.t2_close_distance_pct <= 0.
+  t2_reached?: boolean;
+  t2_overshoot_pct?: number | null;            // how far past T2 (e.g. 13.4 means +13.4% beyond T2)
+  peak_after_t1?: number | null;               // ₹ peak reached after T1 sealed
   premium: {
     entry: number | null;
     stop: number | null;
