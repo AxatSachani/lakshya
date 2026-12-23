@@ -1,0 +1,20 @@
+name: Bug
+description: Something is broken or behaves unexpectedly.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What happened, and what you expected" }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: "Steps to reproduce", placeholder: "1. Open NIFTY during market hours … 2. Click … 3. See …" }
+    validations: { required: true }
+  - type: input
+    id: setup
+    attributes: { label: "Setup", placeholder: "macOS 26, Node 26, Postgres 17, main at abc1234" }
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Logs or screenshots"
+      description: "data/logs/*.log or the browser console. Remove client codes, tokens, chat ids, balances and positions first."

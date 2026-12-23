@@ -1,4 +1,4 @@
-// trading-flow local dashboard server.
+// lakshya local dashboard server.
 // - WebSocket V2 to Angel One for live ticks (LTP for indices + VIX + ATM strikes)
 // - SSE pipeline to the browser (no polling for prices)
 // - REST endpoints for chain, ideas, sessions

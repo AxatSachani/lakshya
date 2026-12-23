@@ -20,9 +20,9 @@ PORT="${PORT:-3737}"
 [ -n "$NODE_BIN" ] || { echo "node not found on PATH" >&2; exit 1; }
 mkdir -p "$LAUNCHD_DIR" "$LOG_DIR"
 
-# write_agent <name> <workdir> <script> <schedule-xml> [extra args...]
+# write_agent <name> <log-name> <workdir> <script> <schedule-xml> [extra args...]
 write_agent() {
-  local name="$1" workdir="$2" script="$3" schedule="$4"; shift 4
+  local name="$1" log="$2" workdir="$3" script="$4" schedule="$5"; shift 5
   local label="com.tradingflow.$name" plist="$LAUNCHD_DIR/com.tradingflow.$name.plist"
   if [ -f "$plist" ]; then
     echo "  $label: already exists, left as is"
@@ -48,8 +48,8 @@ $args
     <key>PATH</key><string>$(dirname "$NODE_BIN"):/usr/local/bin:/usr/bin:/bin</string>
     <key>PORT</key><string>$PORT</string>
   </dict>
-  <key>StandardOutPath</key><string>$LOG_DIR/$name.out.log</string>
-  <key>StandardErrorPath</key><string>$LOG_DIR/$name.err.log</string>
+  <key>StandardOutPath</key><string>$LOG_DIR/$log.out.log</string>
+  <key>StandardErrorPath</key><string>$LOG_DIR/$log.err.log</string>
 $schedule
 </dict>
 </plist>
@@ -68,12 +68,12 @@ weekdays() {
 }
 
 echo "Writing LaunchAgents for $PROJECT_ROOT"
-write_agent ui ui ui/src/server.js "  <key>RunAtLoad</key><true/>
+write_agent ui ui ui ui/src/server.js "  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>"
-write_agent engine engine engine/intraday_scan.js "  <key>RunAtLoad</key><true/>
+write_agent engine intraday engine engine/intraday_scan.js "  <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>300</integer>"
-write_agent archive-sync archive archive/scripts/sync_now.js "$(weekdays 15 45)" --cron
-write_agent archive-backup archive archive/scripts/backup.js "$(daily 23 0)"
-write_agent constituents archive archive/scripts/sync_constituents.js "$(daily 6 0)" --cron
-write_agent levels angel-one angel-one/scripts/compute_levels.js "$(daily 16 0)"
+write_agent archive-sync archive-sync archive archive/scripts/sync_now.js "$(weekdays 15 45)" --cron
+write_agent archive-backup archive-backup archive archive/scripts/backup.js "$(daily 23 0)"
+write_agent constituents constituents archive archive/scripts/sync_constituents.js "$(daily 6 0)" --cron
+write_agent levels levels angel-one angel-one/scripts/compute_levels.js "$(daily 16 0)"
 echo "Done. Start everything with ./scripts/start.sh"

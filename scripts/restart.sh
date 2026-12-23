@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trading-flow restart script
+# lakshya restart script
 # ---------------------------
 # Convenience wrapper around stop.sh + start.sh. Default is a "full" restart:
 # everything goes down, then comes back up.

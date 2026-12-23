@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# trading-flow stop script
+# lakshya stop script
 # ------------------------
-# Unloads every trading-flow LaunchAgent. Idempotent — running it twice is fine.
+# Unloads every lakshya LaunchAgent. Idempotent — running it twice is fine.
 #   ./scripts/stop.sh
 #
 # Pass --keep-scanner to leave the intraday scanner running (useful when you
@@ -98,7 +98,7 @@ if [ "$KEEP_CRON" = true ] && [ "$KEEP_SCANNER" = false ]; then
 elif [ "$KEEP_SCANNER" = true ]; then
   green "▸ UI stopped (scanner + cron agents still loaded)"
 else
-  green "▸ trading-flow is down"
+  green "▸ lakshya is down"
 fi
 echo
 echo "    Start again:  $PROJECT_ROOT/scripts/start.sh"

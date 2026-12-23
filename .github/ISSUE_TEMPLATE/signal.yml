@@ -1,0 +1,12 @@
+name: Wrong signal or number
+description: An idea, level, P&L, lot size, expiry or indicator value looks wrong.
+labels: ["bug", "signals"]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What lakshya showed", description: "Index, time (IST), the idea or value, a screenshot if you can." }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: "What it should have been, and how you know", description: "Broker terminal, NSE/BSE data, your own calculation." }
+    validations: { required: true }
