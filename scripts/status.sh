@@ -10,7 +10,7 @@
 
 set -euo pipefail
 
-PROJECT_ROOT="/Users/akshatsachani/Projects/trading-flow"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT=3737
 LOG_DIR="$PROJECT_ROOT/data/logs"
 SESSIONS_DIR="$PROJECT_ROOT/data/sessions"

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Render the latest enriched ideas file as a human-readable report.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const IDEAS_DIR = '/Users/akshatsachani/Projects/trading-flow/data/ideas';
+const IDEAS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'data', 'ideas');
 
 function latest(dir) {
   const files = readdirSync(dir).filter((f) => f.endsWith('.json'));

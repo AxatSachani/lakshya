@@ -142,8 +142,8 @@
     "enabled": true,
     "intervalMinutes": 5,
     "marketHoursOnly": true,
-    "emitIdeasTo": "/Users/akshatsachani/Projects/trading-flow/data/ideas",
-    "saveSessionsTo": "/Users/akshatsachani/Projects/trading-flow/data/sessions",
+    "emitIdeasTo": "data/ideas",
+    "saveSessionsTo": "data/sessions",
     "keepLastDays": 3
   },
   "engineRules": {

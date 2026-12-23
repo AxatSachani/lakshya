@@ -14,16 +14,26 @@ import express from 'express';
 import { pool } from '../../archive/src/pool.js';
 import { getIdea as sqliteGetIdea } from './db.js';
 import { getRms, getLtp, placeOrder as brokerPlaceOrder, getOrderBook } from '../../angel-one/src/client.js';
+import { loadInstruments } from '../../angel-one/src/instruments.js';
 import { evaluateGate } from './auto_trade_gate.js';
 import { forceTick as monitorForceTick } from './auto_trade_monitor.js';
 import { notifyAutoTrade } from './auto_trade_notifications.js';
 
-const LOT_SIZES = { NIFTY: 65, BANKNIFTY: 30, SENSEX: 20 };
 
 // Phase 2D — circuit breakers. Both are checked BEFORE evaluateGate so a
 // tripped breaker rejects with the exact reason (rather than being masked
 // by an alloc/config error). Returns { allowed, reason, computed } shaped
 // like the gate result so the UI can render one uniform disable-reason.
+async function _instrumentLotSize(symbol) {
+  try {
+    const list = await loadInstruments();
+    const found = list.find((r) => (r.symbol || '').toUpperCase() === String(symbol).toUpperCase());
+    return Number(found?.lotsize) > 0 ? Number(found.lotsize) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function _checkCircuitBreakers(cfg) {
   const fc = cfg?.filters_config || {};
   const computed = {};
@@ -195,6 +205,15 @@ export function buildAutoTradeOrdersRouter() {
         // the order to Angel. Fail fast rather than send a broken order.
         if (!legSymbol || !token) {
           return res.status(422).json({ error: 'live mode: idea missing leg_symbol/token — cannot route to broker' });
+        }
+        // The quantity comes from the configured lot size; the exchange revises lot sizes, so
+        // check it against Angel's instrument master before sending a real order.
+        const brokerLot = await _instrumentLotSize(legSymbol);
+        if (brokerLot && brokerLot !== gate.computed.lot_size) {
+          return res.status(409).json({
+            error: 'lot size mismatch',
+            reason: `${legSymbol} trades in lots of ${brokerLot}, but ${gate.computed.lot_size} is configured. Update lot_sizes.js before placing live orders.`,
+          });
         }
         const ec = cfg.execution_config || {};
         const entry = gate.computed.entry_price;

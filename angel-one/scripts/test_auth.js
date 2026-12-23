@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Phase 1 sanity check: log in via TOTP and fetch profile.
-// Run: cd ~/Projects/trading-flow/angel-one && node scripts/test_auth.js
+// Run from angel-one/: node scripts/test_auth.js
 
 import { login, getProfile } from '../src/auth.js';
 

@@ -11,7 +11,7 @@
 
 set -euo pipefail
 
-PROJECT_ROOT="/Users/akshatsachani/Projects/trading-flow"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT=3737
 
 # Agents in stop order — UI first so any in-flight requests can drain quickly.

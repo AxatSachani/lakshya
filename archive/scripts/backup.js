@@ -5,7 +5,8 @@
 import dotenv from 'dotenv';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -25,14 +26,18 @@ mkdirSync(BACKUP_DIR, { recursive: true });
 const stamp = new Date().toISOString().slice(0, 10);
 const outPath = join(BACKUP_DIR, `trading_flow_${stamp}.sql.gz`);
 
-// pg_dump pipes to gzip via shell
-const cmd = `pg_dump "${process.env.DATABASE_URL}" | gzip -9 > "${outPath}"`;
-const r = spawnSync('bash', ['-c', cmd], { stdio: 'inherit' });
-
-if (r.status !== 0) {
-  process.stderr.write(`pg_dump failed (exit ${r.status})\n`);
+// pg_dump runs directly (no shell, so nothing in DATABASE_URL is interpreted) and its exit
+// code is checked itself: a failed dump must never leave an "ok" empty file behind while the
+// retention step below deletes the good old ones.
+const r = spawnSync('pg_dump', ['--dbname', process.env.DATABASE_URL], {
+  stdio: ['ignore', 'pipe', 'inherit'],
+  maxBuffer: 2 * 1024 * 1024 * 1024,
+});
+if (r.error || r.status !== 0 || !r.stdout?.length) {
+  process.stderr.write(`pg_dump failed (${r.error?.message || `exit ${r.status}`}); no backup written\n`);
   process.exit(r.status || 1);
 }
+writeFileSync(outPath, gzipSync(r.stdout, { level: 9 }));
 
 const sz = statSync(outPath).size;
 console.log(`✓ backup ${outPath} (${(sz / 1024).toFixed(1)} KB)`);

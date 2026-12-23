@@ -29,7 +29,7 @@ set -euo pipefail
 unset npm_config_python NPM_CONFIG_PYTHON 2>/dev/null || true
 
 # ── paths & config ────────────────────────────────────────────────
-PROJECT_ROOT="/Users/akshatsachani/Projects/trading-flow"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LAUNCHD_DIR="$HOME/Library/LaunchAgents"
 AGENTS=(
   com.tradingflow.ui
@@ -114,7 +114,7 @@ step "loading LaunchAgents"
 for agent in "${AGENTS[@]}"; do
   plist="$LAUNCHD_DIR/$agent.plist"
   if [ ! -f "$plist" ]; then
-    yellow "  $agent — plist missing at $plist (skipping)"
+    yellow "  $agent — plist missing at $plist (run ./scripts/install-agents.sh)"
     continue
   fi
   # bootstrap is idempotent in spirit but errors if already loaded; tolerate that.

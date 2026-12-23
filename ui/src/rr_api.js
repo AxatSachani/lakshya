@@ -4,6 +4,7 @@
 
 import express from 'express';
 import { pool } from '../../archive/src/pool.js';
+import { FALLBACK_LOT_SIZES } from './lot_sizes.js';
 
 const SYMBOLS_WITH_PRESETS = new Set(['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY']);
 const TRADE_TYPES = new Set(['CE_buy', 'PE_buy', 'CE_sell', 'PE_sell']);
@@ -137,7 +138,7 @@ export function buildRrRouter() {
   // GET /api/archive/rr/presets — lot-size presets for the symbol dropdown
   router.get('/presets', (_req, res) => {
     res.json({
-      lot_sizes: { NIFTY: 65, BANKNIFTY: 30, SENSEX: 20, FINNIFTY: 40, MIDCPNIFTY: 120 },
+      lot_sizes: FALLBACK_LOT_SIZES,
       symbols_with_presets: [...SYMBOLS_WITH_PRESETS],
     });
   });

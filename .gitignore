@@ -2,6 +2,7 @@
 # NEVER commit these — Angel One + Telegram + Postgres creds live here
 .env
 .env.*
+!.env.example
 data/credentials/
 angel_session.json
 
@@ -25,8 +26,18 @@ Thumbs.db
 .idea/
 .vscode/
 
-# ── Claude Code local config ───────────────────────────
+# ── AI assistant files, private notes and reports (never committed) ──
 .claude/
+.cursor/
+.codex/
+.aider*
+.mcp.json
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+AUDIT-REPORT.md
+docs/calibration_*.md
+scripts/README.md
 
 # ── temp / scratch ─────────────────────────────────────
 tmp/
