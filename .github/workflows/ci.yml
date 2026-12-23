@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Install
+        run: |
+          for p in angel-one archive ui; do (cd "$p" && npm ci --no-audit --no-fund); done
+      - name: Syntax check every script
+        run: |
+          git ls-files 'angel-one/*.js' 'archive/*.js' 'engine/*.js' 'ui/src/*.js' | xargs -n1 node --check
+      - name: Tests
+        run: node --test ui/src/local_only.test.js
+      - name: Shell scripts parse
+        run: for f in scripts/*.sh; do bash -n "$f"; done
+      - name: Audit dependencies
+        run: |
+          for p in angel-one archive ui; do (cd "$p" && npm audit --audit-level=high); done
+
+  dashboard:
+    name: dashboard
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui/v2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      # The dashboard ships as static files; its build tooling isn't part of what runs.
+      - run: npm audit --omit=dev --audit-level=high
+
+  migrations:
+    name: migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: lakshya
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Apply every migration in order to an empty database
+        env:
+          PGPASSWORD: ci-only
+        run: |
+          for f in archive/migrations/*.sql; do
+            echo "::group::$f"
+            psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d lakshya -f "$f"
+            echo "::endgroup::"
+          done
+
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
