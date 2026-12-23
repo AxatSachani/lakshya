@@ -147,7 +147,7 @@ export function formatIdeaMessage(idea) {
     lines.push('');
   }
 
-  lines.push(`<i>trading-flow</i>`);
+  lines.push(`<i>lakshya</i>`);
 
   return lines.join('\n');
 }

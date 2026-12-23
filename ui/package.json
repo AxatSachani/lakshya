@@ -1,7 +1,7 @@
 {
-  "name": "trading-flow-ui",
+  "name": "lakshya-server",
   "version": "0.1.0",
-  "description": "Local browser dashboard for trading-flow",
+  "description": "Local browser dashboard for lakshya",
   "type": "module",
   "private": true,
   "scripts": {

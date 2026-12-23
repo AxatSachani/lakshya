@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trading-flow status script
+# lakshya status script
 # --------------------------
 # At-a-glance health check: LaunchAgents, HTTP, scanner, archive, logs.
 #   ./scripts/status.sh
@@ -154,7 +154,7 @@ EOF
 fi
 
 # ── human output ──────────────────────────────────────────────────
-printf "${C_BLD}trading-flow status${C_OFF}  ${C_DIM}$(date '+%Y-%m-%d %H:%M:%S %Z')${C_OFF}\n\n"
+printf "${C_BLD}lakshya status${C_OFF}  ${C_DIM}$(date '+%Y-%m-%d %H:%M:%S %Z')${C_OFF}\n\n"
 
 # Section: HTTP + market
 printf "${C_BLD}▸ Service${C_OFF}\n"

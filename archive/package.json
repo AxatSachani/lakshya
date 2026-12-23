@@ -1,9 +1,9 @@
 {
-  "name": "trading-flow-archive",
+  "name": "lakshya-archive",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Postgres archive for trading-flow ideas",
+  "description": "Postgres archive for lakshya ideas",
   "scripts": {
     "sync": "node scripts/sync_now.js",
     "migrate-existing": "node scripts/migrate_existing.js",

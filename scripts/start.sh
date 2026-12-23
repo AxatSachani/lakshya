@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# trading-flow start script
+# lakshya start script
 # ------------------------
 # Idempotent one-shot bootstrapper. Run any time you want the dashboard up:
 #   ./scripts/start.sh
@@ -147,7 +147,7 @@ for i in 1 2 3 4 5; do
 done
 
 echo
-green "▸ trading-flow is up"
+green "▸ lakshya is up"
 echo "    Dashboard  http://localhost:$PORT/"
 echo "    Legacy     http://localhost:$PORT/"
 echo "    History    http://localhost:$PORT/history.html"

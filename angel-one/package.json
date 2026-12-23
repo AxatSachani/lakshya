@@ -1,7 +1,7 @@
 {
-  "name": "angel-one",
+  "name": "lakshya-angel-one",
   "version": "0.1.0",
-  "description": "Angel One SmartAPI client for trading-flow (read-only)",
+  "description": "Angel One SmartAPI client for lakshya (read-only)",
   "type": "module",
   "private": true,
   "scripts": {

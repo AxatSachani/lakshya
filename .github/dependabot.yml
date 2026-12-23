@@ -1,0 +1,33 @@
+# Weekly dependency updates as PRs (they still need review and passing CI).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /ui
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /ui/v2
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      svelte: { patterns: ["svelte", "@sveltejs/*", "svelte-check"] }
+    ignore:
+      # SvelteKit 3 needs TypeScript 6+: a planned upgrade, not a weekly bump.
+      - dependency-name: "@sveltejs/kit"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Tailwind 4 is a rewrite of the config and class names.
+      - dependency-name: tailwindcss
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: /angel-one
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /archive
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
