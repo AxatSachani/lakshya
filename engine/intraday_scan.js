@@ -15,8 +15,10 @@ const rules = JSON.parse(readFileSync(join(__dirname, 'rules.json'), 'utf8'));
 // Load Angel One env + modules
 let aoClient, aoInstruments, enrichIdea, saveIdea, saveScan;
 try {
-  const dotenv = await import(join(PROJECT_ROOT, 'angel-one', 'node_modules', 'dotenv', 'lib', 'main.js'));
-  dotenv.config({ path: join(PROJECT_ROOT, 'angel-one', '.env') });
+  // Node's own .env loader (doesn't override variables already set), so the engine doesn't
+  // depend on the file layout of another package's node_modules.
+  const envFile = join(PROJECT_ROOT, 'angel-one', '.env');
+  if (existsSync(envFile)) process.loadEnvFile(envFile);
   aoClient = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'client.js'));
   aoInstruments = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'instruments.js'));
   ({ enrichIdea } = await import(join(PROJECT_ROOT, 'angel-one', 'src', 'enrich.js')));

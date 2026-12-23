@@ -5,6 +5,10 @@ updates:
     directory: /ui
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      # Express 5 changes route syntax (wildcards, regex paths): a planned migration.
+      - dependency-name: express
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /ui/v2
     schedule: { interval: weekly }
@@ -14,6 +18,11 @@ updates:
     ignore:
       # SvelteKit 3 needs TypeScript 6+: a planned upgrade, not a weekly bump.
       - dependency-name: "@sveltejs/kit"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@sveltejs/adapter-static"
+        update-types: ["version-update:semver-major"]
+      # Lightweight Charts 5 has a new series API: tracked as its own issue.
+      - dependency-name: lightweight-charts
         update-types: ["version-update:semver-major"]
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
