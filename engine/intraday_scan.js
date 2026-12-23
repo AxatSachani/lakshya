@@ -576,12 +576,28 @@ function buildIdea(symbol, tfs) {
   }
   return null;
 }
+// Watchlist symbols whose options expire today (IST), read from Angel's instrument master
+// at the start of each scan. Exchanges move expiry weekdays (NIFTY moved to Tuesday and
+// BANKNIFTY lost its weeklies in 2025), so the contracts themselves are the source of truth.
+let expiringToday = new Set();
+async function loadExpiringToday() {
+  const d = nowIST();
+  const month = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][d.getMonth()];
+  const today = `${String(d.getDate()).padStart(2, '0')}${month}${d.getFullYear()}`;
+  const out = new Set();
+  for (const symbol of rules.watchlist || []) {
+    try {
+      const options = await aoInstruments.findOptionsFor(symbol.split(':')[1], today);
+      if (options.length) out.add(symbol);
+    } catch { /* instrument master unavailable: no expiry warning this scan */ }
+  }
+  expiringToday = out;
+}
+
 function warningsFor(symbol) {
   const w = [];
   const d = nowIST();
-  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
-  const expiry = rules.expiryDay?.[symbol];
-  if (expiry && expiry.startsWith(day)) {
+  if (expiringToday.has(symbol)) {
     const hm = d.getHours() * 60 + d.getMinutes();
     if (hm > 14 * 60 + 30) w.push('EXPIRY DAY AFTER 14:30 — theta cliff, avoid fresh CE/PE buys');
     else w.push('Expiry day — premium decay accelerates after 14:00');
@@ -831,6 +847,8 @@ async function main() {
   };
 
   // Shared quality-context fetched once per scan
+  await loadExpiringToday();
+  if (expiringToday.size) log(`[ctx] expiry today: ${[...expiringToday].join(', ')}`);
   const vix = await vixSnapshot();
   if (vix) log(`[ctx] VIX last=${vix.last} Δ1h=${vix.deltaPct1h ?? 'n/a'}%`);
   const rs = await relativeStrength();

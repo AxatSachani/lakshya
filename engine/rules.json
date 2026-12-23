@@ -18,11 +18,6 @@
     "NSE:BANKNIFTY",
     "BSE:SENSEX"
   ],
-  "expiryDay": {
-    "NSE:NIFTY": "Thursday",
-    "NSE:BANKNIFTY": "Wednesday",
-    "BSE:SENSEX": "Friday"
-  },
   "timeframes": [
     "5m",
     "15m",
