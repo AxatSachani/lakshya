@@ -4,12 +4,11 @@
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, unlinkSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-// Engine now lives at trading-flow/engine/ (moved from tradingview-mcp/scripts/).
-// PROJECT_ROOT = trading-flow, rules.json sits alongside this script.
+// PROJECT_ROOT is the repository root; rules.json sits alongside this script.
 const PROJECT_ROOT = join(__dirname, '..');
 const rules = JSON.parse(readFileSync(join(__dirname, 'rules.json'), 'utf8'));
 
@@ -795,7 +794,11 @@ function dedupeCheck(idea, rules) {
   return { skip: false, reason: null };
 }
 
-function expandHome(p) { return p?.startsWith('~') ? join(homedir(), p.slice(1)) : p; }
+// rules.json paths: `~/...` is the home folder, a relative path is inside the project.
+function expandHome(p) {
+  if (p?.startsWith('~')) return join(homedir(), p.slice(1));
+  return p && !isAbsolute(p) ? join(PROJECT_ROOT, p) : p;
+}
 function cleanup(dir, keepDays) {
   if (!existsSync(dir)) return;
   const cutoff = Date.now() - keepDays * 86400 * 1000;

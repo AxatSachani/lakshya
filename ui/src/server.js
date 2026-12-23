@@ -42,6 +42,8 @@ import {
 } from './db.js';
 import { runAutoLabel } from './auto_label.js';
 import { buildArchiveRouter } from './archive_api.js';
+import { localOnly } from './local_only.js';
+import { FALLBACK_LOT_SIZES } from './lot_sizes.js';
 import { buildRrRouter } from './rr_api.js';
 import { buildAutoTradeRouter } from './auto_trade_api.js';
 import { buildAutoTradeOrdersRouter } from './auto_trade_orders_api.js';
@@ -252,6 +254,7 @@ async function subscribeChainStrikes(initial) {
 
 // -------------------- Express --------------------
 const app = express();
+app.use(localOnly());
 app.use(express.json());
 app.use((req, _res, next) => { req.t0 = Date.now(); next(); });
 
@@ -1785,7 +1788,6 @@ app.post('/api/settings', (req, res) => {
 // Lot size resolves via Angel's instrument master (falls back to a hardcoded
 // table if the master isn't loaded yet).
 
-const FALLBACK_LOT_SIZES = { NIFTY: 75, BANKNIFTY: 30, SENSEX: 20, FINNIFTY: 65, MIDCPNIFTY: 120 };
 
 async function _lookupLotSize(idea) {
   // Try Angel instrument master first (accurate + up-to-date)
@@ -2096,8 +2098,10 @@ if (existsSync(V2_DIR)) {
 }
 
 const PORT = process.env.PORT || 3737;
-app.listen(PORT, async () => {
-  console.log(`trading-flow UI → http://localhost:${PORT}`);
+// Localhost only by default: this API can place real orders. See local_only.js.
+const HOST = process.env.HOST || '127.0.0.1';
+app.listen(PORT, HOST, async () => {
+  console.log(`lakshya dashboard → http://localhost:${PORT}`);
   try { await bootWS(); }
   catch (e) { console.error('[ws] failed to boot:', e.message); }
   // V3: long-poll Telegram for callback queries from alert buttons.

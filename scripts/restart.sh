@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-PROJECT_ROOT="/Users/akshatsachani/Projects/trading-flow"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT_DIR="$PROJECT_ROOT/scripts"
 
 # Parse our own flags + collect anything else for start.sh.

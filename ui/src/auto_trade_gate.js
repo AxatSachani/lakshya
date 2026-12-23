@@ -7,7 +7,7 @@
 // Returns { can_place: boolean, reason: string|null, computed: {…} }. Never
 // throws; validation errors go into `reason` for a UI-friendly message.
 
-const LOT_SIZES = { NIFTY: 65, BANKNIFTY: 30, SENSEX: 20 };
+import { FALLBACK_LOT_SIZES as LOT_SIZES } from './lot_sizes.js';
 
 // Effective ₹ allocated for the symbol given live Angel available cash.
 // FIXED   → hard capital
