@@ -98,6 +98,11 @@ export function compute(input: RrCalculationInput): RrResult {
   const invested = input.entry_price * qty;
 
   const slChange = (input.stop_price - input.entry_price) * dirSign;   // negative if SL is bad
+  if (slChange > 0) {
+    throw new RangeError(isBuy
+      ? 'Stop price must not be above the entry price for a buy'
+      : 'Stop price must not be below the entry price for a sell');
+  }
   const slChangePct = input.entry_price > 0 ? (slChange / input.entry_price) * 100 : 0;
 
   const slCosts = input.include_costs
