@@ -55,7 +55,19 @@
     notes: notes.trim() || null,
   });
 
-  const result = $derived<RrResult>(compute(input));
+  const computed = $derived.by<{ result: RrResult; error: string | null }>(() => {
+    try {
+      return { result: compute(input), error: null };
+    } catch (e) {
+      // e.g. stop on the profit side of entry: show why, keep the page usable
+      // with a zero-risk placeholder instead of crashing the derived graph.
+      return {
+        result: compute({ ...input, stop_price: input.entry_price }),
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  });
+  const result = $derived<RrResult>(computed.result);
 
   // ── lifecycle ─────────────────────────────────────────────────────
   onMount(async () => {
@@ -297,6 +309,10 @@
               class="mt-1 w-full h-9 px-2 rounded border border-accent-bear/40 bg-bg-900 text-sm text-ink focus:border-accent-bear outline-none" />
           </label>
         </div>
+
+        {#if computed.error}
+          <p class="text-xs text-accent-bear" role="alert">{computed.error}</p>
+        {/if}
 
         <!-- Targets -->
         <div>
